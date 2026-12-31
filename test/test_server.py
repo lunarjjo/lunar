@@ -394,3 +394,55 @@ class TestClipArchive:
         assert client.get("/api/clips").json()["clips"] == []
         assert client.get(f"/api/clips/{clip['id']}.wav").status_code == 404
         assert client.delete(f"/api/clips/{clip['id']}").status_code == 404
+
+    def test_replay_cancels_inflight_speech(self, tmp_path, monkeypatch):
+        """Replaying a clip must stop a running speak job on the server too."""
+        import asyncio
+
+        from app import config as config_mod
+        from app.engine import LunarEngine
+        from app.server import create_app
+
+        class SlowEngine(LunarEngine):
+            async def synth_stream(self, text, cfg, overrides=None):
+                async for chunk in LunarEngine.synth_stream(self, text, cfg, overrides):
+                    await asyncio.sleep(0.08)
+                    yield chunk
+
+        monkeypatch.setattr(config_mod.paths, "CONFIG_FILE", tmp_path / "config.json")
+        monkeypatch.setattr(config_mod.paths, "CONFIG_DIR", tmp_path)
+        monkeypatch.setattr(config_mod.paths, "CLIPS_DIR", tmp_path / "clips")
+        app = create_app(engine=SlowEngine(stub=True))
+        with TestClient(app) as c:
+            with c.websocket_connect("/ws") as ws:
+                ws.receive_text()
+                _speak_line(ws, "Klip untuk replay.", "seed")
+            clip = c.get("/api/clips").json()["clips"][0]
+            saved = c.get(f"/api/clips/{clip['id']}.wav").content
+            with c.websocket_connect("/ws") as ws:
+                ws.receive_text()
+                ws.send_text(json.dumps({
+                    "type": "speak", "id": "long1",
+                    "text": "satu. dua. tiga. empat. lima. enam.",
+                }))
+                # wait for the first audio bytes of the long line, then replay
+                while True:
+                    msg = ws.receive()
+                    if "bytes" in msg and msg["bytes"] is not None:
+                        break
+                res = c.post(f"/api/clips/{clip['id']}/play")
+                assert res.status_code == 200 and res.json()["ok"] is True
+                events = []
+                blob = None
+                while blob is None:
+                    msg = ws.receive()
+                    if "bytes" in msg and msg["bytes"] is not None:
+                        blob = msg["bytes"]
+                        break
+                    data = json.loads(msg["text"])
+                    if data["type"] in ("stopped", "clip"):
+                        events.append(data["type"])
+                assert events.index("stopped") < events.index("clip")
+                assert blob == saved  # the only audio after cancel is the clip itself
+            # the cancelled job left no extra clip behind
+            assert len(c.get("/api/clips").json()["clips"]) == 1

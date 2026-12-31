@@ -3,6 +3,17 @@
 All notable changes to lunar are documented here. The format follows
 Keep a Changelog; versions are semantic.
 
+## [0.4.1] — 2026-12-31
+
+### Fixed
+- **Clip replay during speech**: `POST /api/clips/<id>/play` now cancels every
+  in-flight speak job on the server before streaming the clip. Previously the
+  console stopped its local audio, but the old job kept synthesizing and its
+  remaining chunks arrived and played after the clip. Jobs are tracked in a
+  per-server runner registry; a cancelled job is not added to the clip archive.
+- **Test**: slow-engine regression test proving `stopped` arrives before `clip`
+  and the only audio after cancellation is the saved clip WAV (107 tests).
+
 ## [0.4.0] — 2026-12-31
 
 ### Added

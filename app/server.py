@@ -47,6 +47,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
     STATE["config"] = config.load()
     STATE["scheduler"] = automation.AnnouncementScheduler()
     STATE["clips"] = clips.ClipStore(paths.CLIPS_DIR)
+    STATE["runners"] = {}
     STATE["engine"] = engine or LunarEngine(
         stub=stub if stub is not None else os.environ.get("LUNAR_STUB") == "1"
     )
@@ -199,6 +200,8 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
         path = STATE["clips"].path(clip_id)
         if meta is None or path is None:
             return JSONResponse({"ok": False, "error": "unknown clip"}, status_code=404)
+        # Stop any in-flight speech first, so leftover chunks cannot play after the clip.
+        await _cancel_speakers()
         sent = await _broadcast({
             "type": "clip", "id": clip_id, "text": meta.get("text", ""),
             "sr": meta.get("sample_rate", 24000), "first": True,
@@ -293,6 +296,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
         STATE["clients"].add(ws)
         queue: asyncio.Queue = asyncio.Queue(maxsize=16)
         runner = asyncio.create_task(_runner(ws, queue))
+        STATE["runners"][ws] = runner
         try:
             await ws.send_json({
                 "type": "hello",
@@ -318,6 +322,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                             except (asyncio.CancelledError, Exception):
                                 pass
                             runner = asyncio.create_task(_runner(ws, queue))
+                            STATE["runners"][ws] = runner
                     await queue.put({
                         "id": data.get("id") or uuid.uuid4().hex[:12],
                         "text": str(data.get("text", ""))[:4000],
@@ -332,6 +337,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                         except (asyncio.CancelledError, Exception):
                             pass
                         runner = asyncio.create_task(_runner(ws, queue))
+                        STATE["runners"][ws] = runner
                 elif kind == "subscribe":
                     if data.get("role") == "overlay":
                         STATE["overlays"].add(ws)
@@ -343,6 +349,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
         finally:
             STATE["clients"].discard(ws)
             STATE["overlays"].discard(ws)
+            STATE["runners"].pop(ws, None)
             runner.cancel()
             try:
                 await runner
@@ -473,6 +480,17 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                 await client.send_bytes(data)
             except Exception:  # noqa: BLE001
                 STATE["clients"].discard(client)
+
+    async def _cancel_speakers() -> None:
+        """Cancel every in-flight speak job (cancelled jobs are not archived)."""
+        for task in list(STATE["runners"].values()):
+            if task.done():
+                continue
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
     async def _broadcast_overlay(message: dict) -> None:
         for client in list(STATE["overlays"]):
