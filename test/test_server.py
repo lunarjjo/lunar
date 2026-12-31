@@ -76,6 +76,32 @@ def test_static_assets(client):
     assert client.get("/assets/live.js").status_code == 200
     assert client.get("/assets/style.css").status_code == 200
     assert client.get("/assets/config.js").status_code == 200
+    assert client.get("/assets/overlay.js").status_code == 200
+
+
+def test_overlay_page_served(client):
+    html = client.get("/overlay").text
+    assert "obs overlay" in html and "overlay.js" in html
+
+
+def test_eq_presets_endpoint(client):
+    data = client.get("/api/eq-presets").json()
+    assert "broadcast" in data["presets"] and "flat" in data["presets"]
+
+
+def test_v2_config_sanitization(client):
+    out = client.post("/api/config", json={
+        "voice_blend_enabled": True,
+        "voice_blend_b": "am_adam",
+        "voice_blend_ratio": 5.0,
+        "eq_preset": "invalid_eq",
+        "quick_phrases": [{"label": "hi", "text": "hello"}, {"label": "", "text": "skip"}],
+    }).json()
+    assert out["voice_blend_enabled"] is True
+    assert out["voice_blend_b"] == "am_adam"
+    assert out["voice_blend_ratio"] == 1.0
+    assert out["eq_preset"] == "flat"
+    assert out["quick_phrases"] == [{"label": "hi", "text": "hello"}]
 
 
 def _read_chunk(ws):
@@ -157,3 +183,31 @@ class TestSpeechProtocol:
             ws.send_text(json.dumps({"type": "ping", "t": 42}))
             data = json.loads(ws.receive_text())
             assert data == {"type": "pong", "t": 42}
+
+    def test_overlay_receives_live_events(self, client):
+        with client.websocket_connect("/ws") as overlay_ws:
+            overlay_ws.receive_text()  # hello
+            overlay_ws.send_text(json.dumps({"type": "subscribe", "role": "overlay"}))
+            sub = json.loads(overlay_ws.receive_text())
+            assert sub == {"type": "subscribed", "role": "overlay"}
+
+            with client.websocket_connect("/ws") as speaker_ws:
+                speaker_ws.receive_text()  # hello
+                speaker_ws.send_text(json.dumps({"type": "speak", "text": "Halo OBS!", "id": "ov1"}))
+
+                events = []
+                while True:
+                    msg = overlay_ws.receive_text()
+                    data = json.loads(msg)
+                    if data.get("type") == "overlay" and data.get("id") == "ov1":
+                        events.append(data)
+                        if data["event"] == "end":
+                            break
+
+                kinds = [e["event"] for e in events]
+                assert kinds[0] == "begin"
+                assert "chunk" in kinds
+                assert kinds[-1] == "end"
+                chunk_ev = next(e for e in events if e["event"] == "chunk")
+                assert chunk_ev["text"] == "Halo OBS!"
+                assert 0.0 <= chunk_ev["rms"] <= 1.0

@@ -11,13 +11,17 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import dsp, paths
 
 _LOCK = threading.Lock()
 
 DEFAULTS: dict[str, Any] = {
     # voice
     "voice": "af_heart",
+    "voice_blend_enabled": False,
+    "voice_blend_b": "af_bella",
+    "voice_blend_ratio": 0.35,    # 0.0 (all A) .. 1.0 (all B)
+    "eq_preset": "flat",          # "flat" | "broadcast" | "warm" | "crisp" | "radio" | "night"
     "lang": "id",                 # espeak voice code used for phonemization
     "speed": 1.0,                 # 0.5 .. 2.0
     "sentence_pause": 0.25,       # seconds of silence after a sentence
@@ -43,6 +47,14 @@ DEFAULTS: dict[str, Any] = {
     # pronunciation dictionary: word -> "say it like this" spelling
     "pron_dict_enabled": True,
     "pron_dict": {},
+    # livestream quick-phrases & OBS overlay
+    "overlay_captions": True,
+    "quick_phrases": [
+        {"label": "intro", "text": "Halo semuanya, selamat datang di stream!"},
+        {"label": "brb", "text": "Sebentar ya, aku ambil minum dulu."},
+        {"label": "gg", "text": "GGWP, makasih banyak!"},
+        {"label": "outro", "text": "Makasih udah mampir, sampai ketemu lagi!"},
+    ],
 }
 
 SUPPORTED_LANGS = {
@@ -59,6 +71,7 @@ SUPPORTED_LANGS = {
 }
 
 RANGES = {
+    "voice_blend_ratio": (0.0, 1.0),
     "speed": (0.5, 2.0),
     "sentence_pause": (0.0, 1.0),
     "clause_pause": (0.0, 0.6),
@@ -74,6 +87,7 @@ _CHOICES = {
     "enter_mode": ("enter", "ctrl_enter"),
     "theme": ("dark", "light"),
     "engine_variant": ("fp32", "int8"),
+    "eq_preset": tuple(dsp.EQ_PRESETS.keys()),
 }
 
 
@@ -107,7 +121,7 @@ def sanitize(patch: dict[str, Any]) -> dict[str, Any]:
             value = str(value)
             if key in _CHOICES and value not in _CHOICES[key]:
                 continue
-            if key == "voice" and not _valid_voice_name(value):
+            if key in ("voice", "voice_blend_b") and not _valid_voice_name(value):
                 continue
             if key == "lang" and value not in SUPPORTED_LANGS:
                 continue
@@ -136,6 +150,20 @@ def sanitize(patch: dict[str, Any]) -> dict[str, Any]:
         out["pron_dict"] = clean
     else:
         out["pron_dict"] = dict(DEFAULTS["pron_dict"])
+    # quick phrases: list of {label, text}
+    phrases = patch.get("quick_phrases", DEFAULTS["quick_phrases"])
+    if isinstance(phrases, list):
+        clean_p = []
+        for item in phrases:
+            if not isinstance(item, dict):
+                continue
+            lbl = str(item.get("label", "")).strip()[:24]
+            txt = str(item.get("text", "")).strip()[:500]
+            if lbl and txt and len(clean_p) < 16:
+                clean_p.append({"label": lbl, "text": txt})
+        out["quick_phrases"] = clean_p
+    else:
+        out["quick_phrases"] = list(DEFAULTS["quick_phrases"])
     return out
 
 

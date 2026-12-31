@@ -2,7 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-let cfg = null, voices = [], langs = {};
+let cfg = null, voices = [], langs = {}, eqPresets = {};
 let saveTimer = null, ws = null;
 
 /* ------------------------------------------------------------------ saving */
@@ -289,17 +289,66 @@ function renderAll() {
   }
   $("lang").value = cfg.lang;
 
-  for (const id of ["speed", "sentence_pause", "clause_pause", "max_chunk_chars", "inter_chunk_gap_ms", "font_size", "history_limit", "gain"]) {
+  for (const id of ["speed", "sentence_pause", "clause_pause", "voice_blend_ratio", "max_chunk_chars", "inter_chunk_gap_ms", "font_size", "history_limit", "gain"]) {
     const el = $(id), out = $(id + "Out");
     if (el && out) { el.value = cfg[id]; out.textContent = cfg[id]; }
   }
-  for (const id of ["streaming", "first_chunk_fast", "show_latency", "warmup_on_start", "pron_dict_enabled"]) $(id).checked = cfg[id];
+  for (const id of ["streaming", "first_chunk_fast", "show_latency", "warmup_on_start", "pron_dict_enabled", "voice_blend_enabled", "overlay_captions"]) $(id).checked = cfg[id];
+  if ($("voice_blend_b")) {
+    $("voice_blend_b").innerHTML = "";
+    for (const v of voices) {
+      if (!v.supported) continue;
+      const opt = document.createElement("option");
+      opt.value = v.name; opt.textContent = `${v.name} (${v.lang})`;
+      $("voice_blend_b").appendChild(opt);
+    }
+    $("voice_blend_b").value = cfg.voice_blend_b;
+  }
+  if ($("eq_preset")) {
+    $("eq_preset").innerHTML = "";
+    for (const [k, label] of Object.entries(eqPresets)) {
+      const opt = document.createElement("option");
+      opt.value = k; opt.textContent = label;
+      $("eq_preset").appendChild(opt);
+    }
+    $("eq_preset").value = cfg.eq_preset;
+  }
+  if ($("overlayUrl")) $("overlayUrl").value = `${location.origin}/overlay`;
   for (const [id, key] of [["enter_mode", "enter_mode"], ["theme", "theme"], ["engine_variant", "engine_variant"]]) {
     for (const label of $(id).children) label.classList.toggle("on", label.dataset.v === cfg[key]);
   }
   $("ort_threads").value = cfg.ort_threads;
   renderVoices();
   renderPron();
+  renderPhrases();
+}
+
+function renderPhrases() {
+  const tbody = $("phraseTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  const list = cfg.quick_phrases || [];
+  if (!list.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="3" class="faint small">no quick phrases — click add phrase to create one</td>`;
+    tbody.appendChild(tr);
+  }
+  list.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const td1 = document.createElement("td"), td2 = document.createElement("td"), td3 = document.createElement("td");
+    td3.style.textAlign = "right";
+    const i1 = document.createElement("input");
+    i1.className = "field"; i1.value = item.label; i1.placeholder = "label";
+    const i2 = document.createElement("input");
+    i2.className = "field"; i2.value = item.text; i2.placeholder = "text to speak";
+    i1.oninput = () => { cfg.quick_phrases[idx].label = i1.value; touch(); };
+    i2.oninput = () => { cfg.quick_phrases[idx].text = i2.value; touch(); };
+    const del = document.createElement("button");
+    del.className = "btn small danger"; del.textContent = "remove";
+    del.onclick = () => { cfg.quick_phrases.splice(idx, 1); touch(); renderPhrases(); };
+    td1.appendChild(i1); td2.appendChild(i2); td3.appendChild(del);
+    tr.append(td1, td2, td3);
+    tbody.appendChild(tr);
+  });
 }
 
 function pollStatus() {
@@ -375,11 +424,25 @@ function playTestChunk(buf, meta) {
 $("voiceSearch").addEventListener("input", renderVoices);
 $("langFilter").addEventListener("change", renderVoices);
 $("lang").addEventListener("change", (ev) => patch("lang", ev.target.value));
+$("voice_blend_b").addEventListener("change", (ev) => patch("voice_blend_b", ev.target.value));
+$("eq_preset").addEventListener("change", (ev) => patch("eq_preset", ev.target.value));
 $("ort_threads").addEventListener("change", (ev) => patch("ort_threads", parseInt(ev.target.value || "0", 10) || 0));
+$("copyOverlay").onclick = () => {
+  navigator.clipboard?.writeText($("overlayUrl").value);
+  toast("overlay URL copied");
+};
+$("phraseAdd").onclick = () => {
+  if (!cfg.quick_phrases) cfg.quick_phrases = [];
+  if (cfg.quick_phrases.length >= 16) { toast("max 16 phrases", true); return; }
+  cfg.quick_phrases.push({ label: "clip", text: "Halo!" });
+  renderPhrases();
+  touch();
+};
 
 bindRange("speed", "speed", (v) => v.toFixed(2) + "x");
 bindRange("sentence_pause", "sentence_pause", (v) => v.toFixed(2) + "s");
 bindRange("clause_pause", "clause_pause", (v) => v.toFixed(2) + "s");
+bindRange("voice_blend_ratio", "voice_blend_ratio", (v) => v.toFixed(2));
 bindRange("max_chunk_chars", "max_chunk_chars", (v) => v + "ch");
 bindRange("inter_chunk_gap_ms", "inter_chunk_gap_ms", (v) => v + "ms");
 bindRange("font_size", "font_size", (v) => v + "px");
@@ -390,20 +453,24 @@ bindSwitch("first_chunk_fast", "first_chunk_fast");
 bindSwitch("show_latency", "show_latency");
 bindSwitch("warmup_on_start", "warmup_on_start");
 bindSwitch("pron_dict_enabled", "pron_dict_enabled");
+bindSwitch("voice_blend_enabled", "voice_blend_enabled");
+bindSwitch("overlay_captions", "overlay_captions");
 bindRadios("enter_mode", "enter_mode");
 bindRadios("theme", "theme");
 bindRadios("engine_variant", "engine_variant");
 
 /* boot */
 (async function boot() {
-  const [cfgRes, voicesRes, langsRes, stRes] = await Promise.all([
-    fetch("/api/config"), fetch("/api/voices"), fetch("/api/langs"), fetch("/api/status"),
+  const [cfgRes, voicesRes, langsRes, eqRes, stRes] = await Promise.all([
+    fetch("/api/config"), fetch("/api/voices"), fetch("/api/langs"), fetch("/api/eq-presets"), fetch("/api/status"),
   ]);
   cfg = await cfgRes.json();
   const v = await voicesRes.json();
   voices = v.voices || [];
   const l = await langsRes.json();
   langs = l.langs || {};
+  const eq = await eqRes.json();
+  eqPresets = eq.presets || {};
 
   const langFilter = $("langFilter");
   const seen = new Set();

@@ -3,6 +3,24 @@
 All notable changes to lunar are documented here. The format follows
 Keep a Changelog; versions are semantic.
 
+## [0.2.0] — 2026-12-31
+
+### Added
+- **OBS Browser-Source Overlay (`/overlay`)**: transparent, zero-chrome
+  live waveform + real-time caption overlay driven by WebSocket
+  `subscribe` (`role: "overlay"`) events (`rms`, `duration_ms`, `text`).
+  Supports query parameters `pos`, `align`, `bars`, `accent`, and `caption`.
+- **Voice Blending**: mix primary voice with a secondary voice style
+  using a configurable ratio (`voice_blend_enabled`, `voice_blend_b`,
+  `voice_blend_ratio`).
+- **Preset EQ & Soft-Knee DSP (`app/dsp.py`)**: pure-NumPy frequency-domain
+  biquad EQ presets (`flat`, `broadcast`, `warm`, `crisp`, `radio`, `night`)
+  plus soft-knee limiting, exposed via `/api/eq-presets`.
+- **Quick-Phrase Soundboard**: customizable stream phrase chips in the
+  live console with `Alt+1..8` hotkeys and an editor in the config console.
+- **Tests**: 67 stub-mode tests passing (including `test_dsp.py`, config
+  sanitization for v0.2 fields, and live WebSocket overlay event delivery).
+
 ## [0.1.0] — 2026-11-05
 
 ### Added

@@ -16,7 +16,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, config, paths, voice_meta
+from . import __version__, config, dsp, paths, voice_meta
 from .downloader import BackgroundDownloader
 from .engine import LunarEngine
 from .textproc import Overrides
@@ -34,6 +34,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
         stub=stub if stub is not None else os.environ.get("LUNAR_STUB") == "1"
     )
     STATE["clients"] = set()
+    STATE["overlays"] = set()
     STATE["started"] = time.time()
 
     engine = STATE["engine"]
@@ -81,6 +82,10 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
     @app.get("/api/langs")
     def get_langs() -> dict:
         return {"langs": config.SUPPORTED_LANGS}
+
+    @app.get("/api/eq-presets")
+    def get_eq_presets() -> dict:
+        return {"presets": dsp.EQ_PRESETS}
 
     @app.get("/api/status")
     def get_status() -> dict:
@@ -176,12 +181,17 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                         except (asyncio.CancelledError, Exception):
                             pass
                         runner = asyncio.create_task(_runner(ws, queue))
+                elif kind == "subscribe":
+                    if data.get("role") == "overlay":
+                        STATE["overlays"].add(ws)
+                        await ws.send_json({"type": "subscribed", "role": "overlay"})
                 elif kind == "ping":
                     await ws.send_json({"type": "pong", "t": data.get("t")})
         except WebSocketDisconnect:
             pass
         finally:
             STATE["clients"].discard(ws)
+            STATE["overlays"].discard(ws)
             runner.cancel()
             try:
                 await runner
@@ -202,6 +212,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                 await _speak_job(ws, job)
             except asyncio.CancelledError:
                 await _try_send(ws, {"type": "stopped", "id": job["id"]})
+                await _broadcast_overlay({"type": "overlay", "event": "stopped", "id": job["id"]})
                 raise
             except WebSocketDisconnect:
                 raise
@@ -230,11 +241,18 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                 await _try_send(ws, {"type": "error", "id": job["id"], "message": str(exc),
                                      "code": "model_missing"})
                 return
+        voice_used = overrides.voice if overrides and overrides.voice else cfg["voice"]
+        lang_used = overrides.lang if overrides and overrides.lang else cfg["lang"]
+        speed_used = overrides.speed if overrides and overrides.speed is not None else cfg["speed"]
         await _try_send(ws, {
             "type": "begin", "id": job["id"],
-            "voice": overrides.voice if overrides and overrides.voice else cfg["voice"],
-            "lang": overrides.lang if overrides and overrides.lang else cfg["lang"],
-            "speed": overrides.speed if overrides and overrides.speed is not None else cfg["speed"],
+            "voice": voice_used,
+            "lang": lang_used,
+            "speed": speed_used,
+        })
+        await _broadcast_overlay({
+            "type": "overlay", "event": "begin", "id": job["id"],
+            "voice": voice_used, "text": text,
         })
         async for chunk in engine.synth_stream(text, cfg, overrides):
             payload = {
@@ -244,12 +262,29 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
             }
             await ws.send_json(payload)
             await ws.send_bytes(wav_bytes(chunk.audio, chunk.sample_rate))
+            await _broadcast_overlay({
+                "type": "overlay",
+                "event": "chunk",
+                "id": job["id"],
+                "seq": chunk.seq,
+                "text": chunk.text,
+                "rms": dsp.chunk_rms(chunk.audio),
+                "duration_ms": int(len(chunk.audio) / chunk.sample_rate * 1000),
+            })
         await _try_send(ws, {"type": "end", "id": job["id"],
                              "stats": engine.stats.snapshot()})
+        await _broadcast_overlay({"type": "overlay", "event": "end", "id": job["id"]})
 
     async def _broadcast(message: dict) -> None:
         for client in list(STATE["clients"]):
             await _try_send(client, message)
+
+    async def _broadcast_overlay(message: dict) -> None:
+        for client in list(STATE["overlays"]):
+            try:
+                await client.send_json(message)
+            except Exception:  # noqa: BLE001
+                STATE["overlays"].discard(client)
 
     async def _try_send(ws: WebSocket, message: dict) -> None:
         try:
@@ -268,6 +303,10 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
     @app.get("/config", include_in_schema=False)
     async def config_page() -> FileResponse:
         return FileResponse(str(paths.WEB_DIR / "config.html"))
+
+    @app.get("/overlay", include_in_schema=False)
+    async def overlay_page() -> FileResponse:
+        return FileResponse(str(paths.WEB_DIR / "overlay.html"))
 
     app.mount("/", StaticFiles(directory=str(paths.WEB_DIR)), name="web")
     return app

@@ -15,8 +15,8 @@ type → Enter → first word in a few hundred ms (sentence-streamed)
 - **fully offline** — after first run, zero network calls; weights live in `models/`
 - **realtime** — speech streams per sentence: the first words play while the rest is still synthesizing
 - **minimal live console** — a single input, Enter speaks, Esc stops, latency readout
-- **deep config console** — 54 voices, speed, pauses, streaming behavior, pronunciation dictionary, engine variant, stats
-- **OBS-ready** — plays through your browser audio; capture it as Desktop Audio
+- **deep config console** — 41+ voices, voice blending, preset EQ, speed, pauses, streaming behavior, pronunciation dictionary, quick-phrase soundboard, engine variant, stats
+- **OBS-ready** — plays through your browser audio plus a transparent `/overlay` Browser Source with live waveform & captions
 
 ## Quick start
 
@@ -45,6 +45,7 @@ from the releases, unzip it over the repo, then start with
 | `enter` | speak the line (or `ctrl+enter` if you switch modes) |
 | `esc` | stop speaking immediately |
 | `shift+enter` | newline — paste a paragraph and every line is spoken in order |
+| `alt+1..8` | trigger quick-phrase soundboard lines |
 
 Per-line overrides, no menus needed:
 
@@ -65,8 +66,10 @@ know how instant you are.
 3. Want lunar isolated from game/music audio? Route your browser into a virtual
    audio device (e.g. PulseAudio sink on Linux, VB-Cable on Windows) and capture
    that device instead.
-4. Optional: add the console tab as a **Browser Source** if you want the
-   waveform visible on stream.
+4. Add `http://127.0.0.1:8765/overlay` as an **OBS Browser Source**
+   (e.g. `1920x1080`, transparent background) for a live reactive waveform
+   and caption pill on stream. Customize via query params:
+   `?pos=top|bottom|center&align=left|center|right&bars=48&accent=8b5cf6&caption=1`.
 
 ## The config console
 

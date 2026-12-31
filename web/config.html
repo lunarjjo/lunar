@@ -108,6 +108,26 @@
           <input type="range" id="clause_pause" min="0" max="0.6" step="0.01"><output id="clause_pauseOut"></output>
         </div></div>
       </div>
+
+      <hr class="sep">
+      <div class="setting">
+        <div><div>voice blending</div><div class="desc">mix primary voice with a second voice style to craft a custom persona.</div></div>
+        <div class="control"><label class="switch"><input type="checkbox" id="voice_blend_enabled"><span class="track"></span></label></div>
+      </div>
+      <div class="setting">
+        <div><div>secondary voice (B)</div><div class="desc">blended into the primary voice according to the mix ratio below.</div></div>
+        <div class="control"><select class="field" id="voice_blend_b"></select></div>
+      </div>
+      <div class="setting">
+        <div><div>blend ratio (A / B)</div><div class="desc">0.00 = 100% primary voice, 1.00 = 100% secondary voice.</div></div>
+        <div class="control wide"><div class="range-row" style="width:100%">
+          <input type="range" id="voice_blend_ratio" min="0" max="1" step="0.05"><output id="voice_blend_ratioOut"></output>
+        </div></div>
+      </div>
+      <div class="setting">
+        <div><div>EQ preset</div><div class="desc">post-synthesis shaping: broadcast clarity, warm night, crisp air, or radio comms.</div></div>
+        <div class="control"><select class="field" id="eq_preset"></select></div>
+      </div>
     </section>
 
     <!-- ------------------------------------------------------- BEHAVIOR -->
@@ -141,6 +161,32 @@
           <input type="range" id="inter_chunk_gap_ms" min="0" max="600" step="10"><output id="inter_chunk_gap_msOut"></output>
         </div></div>
       </div>
+
+      <hr class="sep">
+      <div class="setting">
+        <div><div>OBS overlay captions</div><div class="desc">show live spoken text underneath the waveform in the /overlay browser source.</div></div>
+        <div class="control"><label class="switch"><input type="checkbox" id="overlay_captions"><span class="track"></span></label></div>
+      </div>
+      <div class="setting">
+        <div><div>OBS browser source URL</div><div class="desc">add this transparent page as a Browser Source in OBS Studio (e.g. 1920x1080).</div></div>
+        <div class="control wide">
+          <input class="field" id="overlayUrl" readonly style="font-size:0.78em">
+          <button class="btn small" id="copyOverlay">copy</button>
+        </div>
+      </div>
+
+      <hr class="sep">
+      <div class="row between" style="margin-bottom:8px">
+        <div>
+          <div>quick-phrase soundboard</div>
+          <div class="desc small muted">clickable chips on the live console, also triggered with Alt+1..8.</div>
+        </div>
+        <button class="btn small" id="phraseAdd">add phrase</button>
+      </div>
+      <table class="plain" id="phraseTable">
+        <thead><tr><th style="width:26%">label</th><th>text to speak</th><th style="width:90px"></th></tr></thead>
+        <tbody></tbody>
+      </table>
     </section>
 
     <!-- -------------------------------------------------- PRONUNCIATION -->

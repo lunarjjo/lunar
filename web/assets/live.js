@@ -2,7 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const say = $("say"), wave = $("wave"), history_ = $("history");
+const say = $("say"), wave = $("wave"), history_ = $("history"), phrases_ = $("phrases");
 
 /* ------------------------------------------------------------------ audio */
 
@@ -188,9 +188,32 @@ function setConfig(c) {
   document.documentElement.dataset.theme = c.theme;
   document.documentElement.style.setProperty("--font-size", c.font_size + "px");
   applyGain();
-  $("voicename").textContent = c.voice;
+  $("voicename").textContent = c.voice_blend_enabled && c.voice_blend_b && c.voice_blend_b !== c.voice
+    ? `${c.voice} + ${c.voice_blend_b} (${Math.round((c.voice_blend_ratio || 0) * 100)}%)`
+    : c.voice;
+  $("eqbadge").textContent = c.eq_preset && c.eq_preset !== "flat" ? `[${c.eq_preset}]` : "";
   $("enterkey").textContent = c.enter_mode === "ctrl_enter" ? "ctrl+enter" : "enter";
   $("lat").classList.toggle("hidden", !c.show_latency);
+  renderPhrases();
+}
+
+function renderPhrases() {
+  if (!phrases_ || !cfg) return;
+  phrases_.innerHTML = "";
+  const list = cfg.quick_phrases || [];
+  list.forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.className = "phrase-chip";
+    btn.title = item.text;
+    const hk = idx < 8 ? `<span class="hk">${idx + 1}</span>` : "";
+    btn.innerHTML = `${hk}<span></span>`;
+    btn.lastElementChild.textContent = item.label;
+    btn.onclick = () => {
+      speak(item.text, "replace");
+      pushHistory(item.text);
+    };
+    phrases_.appendChild(btn);
+  });
 }
 
 function setEngineStatus(st) {
@@ -281,6 +304,20 @@ say.addEventListener("keydown", (ev) => {
     lines.forEach((line, i) => speak(line, i === 0 ? "replace" : "queue"));
     pushHistory(lines.length > 1 ? lines.join(" / ") : lines[0]);
     say.value = "";
+  }
+});
+
+/* global hotkeys for quick phrases (Alt+1..8) and Esc stop */
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") { stop(); return; }
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key >= "1" && ev.key <= "8") {
+    const idx = parseInt(ev.key, 10) - 1;
+    const list = (cfg && cfg.quick_phrases) || [];
+    if (list[idx]) {
+      ev.preventDefault();
+      speak(list[idx].text, "replace");
+      pushHistory(list[idx].text);
+    }
   }
 });
 

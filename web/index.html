@@ -77,6 +77,30 @@
       background: var(--accent);
     }
 
+    /* quick phrases */
+    #phrases {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+    .phrase-chip {
+      font: inherit;
+      font-size: 0.78em;
+      color: var(--fg);
+      background: var(--panel-2);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 4px 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: border-color .12s, background .12s;
+    }
+    .phrase-chip:hover { border-color: var(--accent); color: var(--accent-2); }
+    .phrase-chip .hk { color: var(--faint); font-size: 0.85em; }
+
     /* history */
     #history {
       max-height: 26vh;
@@ -114,9 +138,11 @@
     <header class="topbar">
       <span class="brand">lunar</span>
       <span class="small muted" id="voicename">af_heart</span>
+      <span class="small faint" id="eqbadge"></span>
       <span class="spacer"></span>
       <span class="small" id="engine"><span class="dot"></span><span id="enginetext">booting</span></span>
       <span class="small" id="lat" class="hidden"></span>
+      <a class="small" href="/overlay" target="_blank" title="OBS Browser Source">overlay</a>
       <a class="small" href="/config">config</a>
     </header>
 
@@ -137,9 +163,11 @@
           <span><span class="k" id="enterkey">enter</span> speak</span>
           <span><span class="k">esc</span> stop</span>
           <span><span class="k">shift+enter</span> newline</span>
+          <span><span class="k">alt+1..8</span> quick</span>
           <span class="spacer" style="flex:1"></span>
           <span class="faint">/en /id /v voice — per line</span>
         </div>
+        <div id="phrases"></div>
         <div id="history"></div>
       </div>
     </main>

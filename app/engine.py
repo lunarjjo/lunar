@@ -15,7 +15,7 @@ from typing import Any, AsyncGenerator, Callable
 
 import numpy as np
 
-from . import paths, voice_meta
+from . import dsp, paths, voice_meta
 from .textproc import Overrides, apply_pron_dict, parse_overrides, split_for_stream
 
 SAMPLE_RATE = 24000
@@ -142,10 +142,32 @@ class LunarEngine:
 
     # ---------------------------------------------------------- synthesizing --
 
-    def _create(self, text: str, voice: str, speed: float, lang: str,
+    def _resolve_voice(self, voice_a: str, cfg: dict[str, Any]) -> Any:
+        """Return voice name or blended style ndarray when blending is enabled."""
+        if not cfg.get("voice_blend_enabled"):
+            return voice_a
+        voice_b = cfg.get("voice_blend_b") or ""
+        ratio = float(cfg.get("voice_blend_ratio", 0.35))
+        if not voice_b or voice_b == voice_a or ratio <= 0.0:
+            return voice_a
+        if ratio >= 1.0:
+            return voice_b
+        if self.stub:
+            return f"{voice_a}+{voice_b}@{ratio:.2f}"
+        get_style = getattr(self._kokoro, "get_voice_style", None)
+        if callable(get_style):
+            try:
+                sa = get_style(voice_a)
+                sb = get_style(voice_b)
+                return sa * (1.0 - ratio) + sb * ratio
+            except Exception:
+                return voice_a
+        return voice_a
+
+    def _create(self, text: str, voice: Any, speed: float, lang: str,
                 sentence_pause: float, clause_pause: float) -> tuple[np.ndarray, int]:
         if self.stub:
-            return self._stub_audio(text)
+            return self._stub_audio(text, str(voice))
         return self._kokoro.create(
             text, voice=voice, speed=speed, lang=lang,
             trim=True,
@@ -153,13 +175,15 @@ class LunarEngine:
             clause_pause=clause_pause,
         )
 
-    def _stub_audio(self, text: str) -> tuple[np.ndarray, int]:
+    def _stub_audio(self, text: str, voice_tag: str = "") -> tuple[np.ndarray, int]:
         """Two soft sine chimes honoring text length — for tests/UI preview."""
         duration = min(max(len(text) * 0.03, 0.25), 1.6)
         t = np.linspace(0, duration, int(SAMPLE_RATE * duration), endpoint=False)
         freq = 520.0 + (hash(text) % 7) * 40.0
         env = np.minimum(1.0, t * 24) * np.minimum(1.0, (duration - t) * 24)
         audio = 0.22 * np.sin(2 * np.pi * freq * t) * env
+        if "+" in voice_tag:
+            audio = audio + 0.08 * np.sin(2 * np.pi * (freq * 1.5) * t) * env
         return audio.astype(np.float32), SAMPLE_RATE
 
     async def synth_stream(
@@ -180,9 +204,11 @@ class LunarEngine:
 
         pron = cfg["pron_dict"] if cfg.get("pron_dict_enabled") else {}
         text = apply_pron_dict(text, pron)
-        voice = ov.voice or cfg["voice"]
+        voice_name = ov.voice or cfg["voice"]
+        voice_arg = self._resolve_voice(voice_name, cfg) if not ov.voice else voice_name
         lang = ov.lang or cfg["lang"]
         speed = ov.speed if ov.speed is not None else cfg["speed"]
+        eq_preset = cfg.get("eq_preset", "flat")
 
         chunks = split_for_stream(
             text,
@@ -200,9 +226,13 @@ class LunarEngine:
             audio, sr = await loop.run_in_executor(
                 None,
                 self._create,
-                piece, voice, speed, lang,
+                piece, voice_arg, speed, lang,
                 cfg["sentence_pause"], cfg["clause_pause"],
             )
+            if eq_preset and eq_preset != "flat":
+                audio = await loop.run_in_executor(
+                    None, dsp.apply_eq, audio, sr, eq_preset
+                )
             synth_ms = (time.perf_counter() - t0) * 1000
             self.stats.chunks += 1
             self.stats.total_synth_ms += synth_ms

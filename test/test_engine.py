@@ -94,3 +94,21 @@ async def test_empty_text_yields_nothing(engine):
     }
     chunks = [c async for c in engine.synth_stream("   ", cfg)]
     assert chunks == []
+
+
+@pytest.mark.asyncio
+async def test_blend_and_eq_applied(engine):
+    engine.load()
+    cfg = {
+        "voice": "af_heart", "voice_blend_enabled": True,
+        "voice_blend_b": "af_bella", "voice_blend_ratio": 0.4,
+        "eq_preset": "broadcast",
+        "lang": "id", "speed": 1.0,
+        "sentence_pause": 0.25, "clause_pause": 0.1,
+        "streaming": True, "first_chunk_fast": False, "max_chunk_chars": 160,
+        "pron_dict_enabled": True, "pron_dict": {},
+    }
+    chunks = [c async for c in engine.synth_stream("Tes blend dan eq.", cfg)]
+    assert len(chunks) == 1
+    assert chunks[0].audio.dtype == np.float32
+    assert np.max(np.abs(chunks[0].audio)) <= 1.0
