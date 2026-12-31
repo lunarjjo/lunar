@@ -321,6 +321,8 @@ function renderAll() {
   renderVoices();
   renderPron();
   renderPhrases();
+  renderPersonas();
+  renderAnnouncements();
 }
 
 function renderPhrases() {
@@ -350,6 +352,131 @@ function renderPhrases() {
     tbody.appendChild(tr);
   });
 }
+
+/* ---------------------------------------------------------------- automation */
+
+function renderPersonas() {
+  const tbody = $("presetTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  const entries = Object.entries(cfg.personas || {});
+  if (!entries.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="3" class="faint small">no presets yet — tune the voice, then save it here</td>`;
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const [name, preset] of entries) {
+    const tr = document.createElement("tr");
+    const td1 = document.createElement("td");
+    td1.textContent = name;
+    const td2 = document.createElement("td");
+    td2.className = "small muted";
+    const bits = [preset.voice || "—"];
+    if (preset.voice_blend_enabled && preset.voice_blend_b) bits.push("+" + preset.voice_blend_b);
+    if (preset.eq_preset && preset.eq_preset !== "flat") bits.push("eq " + preset.eq_preset);
+    if (preset.speed) bits.push(Number(preset.speed).toFixed(2) + "x");
+    if (preset.lang) bits.push(preset.lang);
+    td2.textContent = bits.join(" · ");
+    const td3 = document.createElement("td");
+    td3.style.textAlign = "right";
+    const applyBtn = document.createElement("button");
+    applyBtn.className = "btn small"; applyBtn.textContent = "apply";
+    applyBtn.onclick = () => applyPreset(name);
+    const del = document.createElement("button");
+    del.className = "btn small danger"; del.textContent = "delete"; del.style.marginLeft = "6px";
+    del.onclick = () => deletePreset(name);
+    td3.append(applyBtn, del);
+    tr.append(td1, td2, td3);
+    tbody.appendChild(tr);
+  }
+}
+
+function applyPreset(name) {
+  fetch(`/api/presets/${encodeURIComponent(name)}/apply`, { method: "POST" })
+    .then((r) => r.json())
+    .then((res) => {
+      if (!res.ok) { toast(res.error || "apply failed", true); return; }
+      cfg = res.config; renderAll(); toast("preset applied: " + res.name);
+    })
+    .catch(() => toast("apply failed", true));
+}
+
+function deletePreset(name) {
+  fetch(`/api/presets/${encodeURIComponent(name)}`, { method: "DELETE" })
+    .then((r) => r.json())
+    .then((res) => {
+      if (!res.ok) { toast(res.error || "delete failed", true); return; }
+      cfg = res.config; renderAll(); toast("preset deleted");
+    })
+    .catch(() => toast("delete failed", true));
+}
+
+$("presetSave").onclick = () => {
+  const name = $("presetName").value.trim();
+  if (!name) { toast("preset name required", true); return; }
+  fetch(`/api/presets/${encodeURIComponent(name)}`, { method: "POST" })
+    .then((r) => r.json())
+    .then((res) => {
+      if (!res.ok) { toast(res.error || "save failed", true); return; }
+      cfg = res.config; $("presetName").value = ""; renderAll(); toast("preset saved: " + res.name);
+    })
+    .catch(() => toast("save failed", true));
+};
+
+function renderAnnouncements() {
+  const tbody = $("annTable").querySelector("tbody");
+  tbody.innerHTML = "";
+  const list = cfg.announcements || [];
+  if (!list.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="5" class="faint small">no announcements — click add announcement to schedule one</td>`;
+    tbody.appendChild(tr);
+    return;
+  }
+  list.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+    const td1 = document.createElement("td"), td2 = document.createElement("td");
+    const td3 = document.createElement("td"), td4 = document.createElement("td"), td5 = document.createElement("td");
+    td5.style.textAlign = "right";
+    const on = document.createElement("input");
+    on.type = "checkbox"; on.checked = !!item.enabled;
+    on.onchange = () => { cfg.announcements[idx].enabled = on.checked; touch(); };
+    td1.appendChild(on);
+    const i1 = document.createElement("input");
+    i1.className = "field"; i1.value = item.label; i1.placeholder = "label";
+    i1.oninput = () => { cfg.announcements[idx].label = i1.value; touch(); };
+    td2.appendChild(i1);
+    const i2 = document.createElement("input");
+    i2.className = "field"; i2.value = item.text; i2.placeholder = "text to speak";
+    i2.oninput = () => { cfg.announcements[idx].text = i2.value; touch(); };
+    td3.appendChild(i2);
+    const i3 = document.createElement("input");
+    i3.className = "field"; i3.type = "number"; i3.min = "1"; i3.max = "1440";
+    i3.value = item.interval_min || 15;
+    i3.onchange = () => { cfg.announcements[idx].interval_min = parseInt(i3.value || "15", 10) || 15; touch(); };
+    td4.appendChild(i3);
+    const del = document.createElement("button");
+    del.className = "btn small danger"; del.textContent = "remove";
+    del.onclick = () => { cfg.announcements.splice(idx, 1); touch(); renderAnnouncements(); };
+    td5.appendChild(del);
+    tr.append(td1, td2, td3, td4, td5);
+    tbody.appendChild(tr);
+  });
+}
+
+$("annAdd").onclick = () => {
+  if (!cfg.announcements) cfg.announcements = [];
+  if (cfg.announcements.length >= 16) { toast("max 16 announcements", true); return; }
+  cfg.announcements.push({
+    id: "a" + Math.random().toString(36).slice(2, 10),
+    label: "announce",
+    text: "Follow stream ini supaya tidak ketinggalan!",
+    interval_min: 20,
+    enabled: true,
+  });
+  renderAnnouncements();
+  touch();
+};
 
 function pollStatus() {
   fetch("/api/status").then((r) => r.json()).then(renderEngine).catch(() => {});

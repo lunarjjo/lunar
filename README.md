@@ -16,6 +16,7 @@ type → Enter → first word in a few hundred ms (sentence-streamed)
 - **realtime** — speech streams per sentence: the first words play while the rest is still synthesizing
 - **minimal live console** — a single input, Enter speaks, Esc stops, latency readout
 - **deep config console** — 41+ voices, voice blending, preset EQ, speed, pauses, streaming behavior, pronunciation dictionary, quick-phrase soundboard, engine variant, stats
+- **remote control & automation** — trigger lines from Stream Deck, OBS or scripts through a tiny local HTTP API, schedule timed announcements, and switch persona presets in one click
 - **OBS-ready** — plays through your browser audio plus a transparent `/overlay` Browser Source with live waveform & captions
 
 ## Quick start
@@ -90,6 +91,39 @@ know how instant you are.
 Changes broadcast instantly to every open console — tweak speed mid-sentence
 and the next line already uses it.
 
+## Remote control & automation
+
+Keep the live console tab open — remote triggers are delivered to it over the
+same WebSocket, so audio still plays from your browser.
+
+**HTTP trigger API** (localhost only — the server binds `127.0.0.1`):
+
+```bash
+# speak a line now (replace = interrupt, queue = wait for the current line)
+curl -X POST http://127.0.0.1:8765/api/say \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "Halo guys, selamat datang!", "mode": "replace"}'
+
+# speak a quick-phrase by label (same list as the soundboard chips)
+curl -X POST http://127.0.0.1:8765/api/phrase/brb
+
+# stop the current line
+curl -X POST http://127.0.0.1:8765/api/stop
+```
+
+Point a Stream Deck "website" button, an OBS hotkey script, or a shell alias
+at those endpoints.
+
+**Scheduled announcements** — config → automation: give a label, a line and an
+interval (1–1440 minutes). While a live console is connected, lunar speaks it
+automatically. The timer arms when enabled and missed slots never burst — you
+get one line, not a backlog.
+
+**Persona presets** — config → automation: save the current voice, blend, EQ,
+language, speed and pauses under a name, then switch personas in one click
+(`GET /api/presets`, `POST /api/presets/<name>`,
+`POST /api/presets/<name>/apply`, `DELETE /api/presets/<name>`).
+
 ## Languages
 
 Speech phonemization supports Indonesian, English (US/UK), Spanish, French,
@@ -117,7 +151,7 @@ switch the variant in the engine tab — it reloads without a restart.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest            # 56 tests, stub engine (no model needed)
+.venv/bin/python -m pytest            # stub-mode test suite (no model needed)
 LUNAR_LIVE=1 .venv/bin/python -m pytest   # + real-model suite after download
 .venv/bin/python tools/e2e_check.py   # start the server first; full WS protocol check
 .venv/bin/python tools/offline_pack.py    # build the release modelpack
@@ -137,6 +171,4 @@ ONNX Runtime, with espeak-ng phonemization. Full attribution in
 ## Roadmap
 
 - Chinese/Japanese pipelines for the full 54-voice pack
-- streaming waveform overlay for OBS browser sources
-- voice blending and per-voice EQ presets
 - optional local whisper echo for closed captions

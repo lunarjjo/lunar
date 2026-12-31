@@ -75,3 +75,63 @@ class TestPersistence:
         config.save({"speed": 1.1})
         data = json.loads(tmp_config.read_text(encoding="utf-8"))
         assert data["speed"] == 1.1
+
+
+class TestAutomationConfig:
+    def test_defaults_include_disabled_sample_announcement(self):
+        cfg = config.sanitize({})
+        assert len(cfg["announcements"]) == 1
+        assert cfg["announcements"][0]["enabled"] is False
+        assert cfg["personas"] == {}
+
+    def test_announcements_sanitized(self):
+        out = config.sanitize({"announcements": [
+            {"id": "promo", "label": " promo ", "text": "Follow!", "interval_min": 9999, "enabled": "true"},
+            {"id": "promo", "label": "dup", "text": "Hi", "interval_min": 0},
+            {"label": "", "text": "no label"},
+            {"label": "x", "text": ""},
+            "garbage",
+        ]})
+        anns = out["announcements"]
+        assert len(anns) == 2
+        assert anns[0] == {"id": "promo", "label": "promo", "text": "Follow!",
+                           "interval_min": 1440, "enabled": True}
+        assert anns[1]["id"] != "promo"  # duplicate id regenerated
+        assert anns[1]["interval_min"] == 1
+        assert anns[1]["enabled"] is False
+
+    def test_announcement_id_generated_when_missing_or_bad(self):
+        out = config.sanitize({"announcements": [
+            {"label": "a", "text": "one"},
+            {"id": "../bad", "label": "b", "text": "two", "enabled": True, "interval_min": "nope"},
+        ]})
+        ids = [a["id"] for a in out["announcements"]]
+        assert all(len(i) == 8 for i in ids)  # generated hex ids
+        assert len(set(ids)) == 2
+        assert out["announcements"][1]["interval_min"] == 15
+
+    def test_announcements_capped(self):
+        many = [{"label": f"l{i}", "text": f"t{i}"} for i in range(40)]
+        assert len(config.sanitize({"announcements": many})["announcements"]) == 16
+
+    def test_announcements_garbage_falls_back(self):
+        cfg = config.sanitize({"announcements": "nope"})
+        assert cfg["announcements"] == config.DEFAULTS["announcements"]
+
+    def test_personas_sanitized(self):
+        out = config.sanitize({"personas": {
+            "streamer": {"voice": "am_adam", "speed": 9, "eq_preset": "radio",
+                         "lang": "xx", "voice_blend_b": "bad name!", "theme": "light"},
+            "..bad": {"voice": "am_adam"},
+            "empty": "not-a-dict",
+            "quiet": {"voice_blend_enabled": "false", "voice_blend_ratio": 0.5},
+        }})
+        p = out["personas"]
+        assert set(p) == {"streamer", "quiet"}
+        assert p["streamer"] == {"voice": "am_adam", "speed": 2.0, "eq_preset": "radio"}
+        assert p["quiet"] == {"voice_blend_enabled": False, "voice_blend_ratio": 0.5}
+
+    def test_personas_capped_and_garbage(self):
+        many = {f"p{i}": {"voice": "am_adam"} for i in range(30)}
+        assert len(config.sanitize({"personas": many})["personas"]) == 20
+        assert config.sanitize({"personas": ["not", "dict"]})["personas"] == {}

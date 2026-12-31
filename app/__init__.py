@@ -2,4 +2,4 @@
 
 Type a line, press Enter, hear it instantly. Fully local, OBS-ready.
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0"

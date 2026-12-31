@@ -10,13 +10,14 @@ import json
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, config, dsp, paths, voice_meta
+from . import __version__, automation, config, dsp, paths, voice_meta
 from .downloader import BackgroundDownloader
 from .engine import LunarEngine
 from .textproc import Overrides
@@ -27,9 +28,23 @@ DOWNLOADER = BackgroundDownloader()
 
 
 def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> FastAPI:
-    app = FastAPI(title="lunar", version=__version__, docs_url=None, redoc_url=None)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        task = asyncio.create_task(_announce_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    app = FastAPI(title="lunar", version=__version__, docs_url=None, redoc_url=None,
+                  lifespan=lifespan)
 
     STATE["config"] = config.load()
+    STATE["scheduler"] = automation.AnnouncementScheduler()
     STATE["engine"] = engine or LunarEngine(
         stub=stub if stub is not None else os.environ.get("LUNAR_STUB") == "1"
     )
@@ -123,6 +138,96 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
     @app.get("/api/health")
     def health() -> PlainTextResponse:
         return PlainTextResponse("ok")
+
+    # ------------------------------------------------- remote control + presets --
+
+    @app.post("/api/say")
+    async def api_say(body: dict | None = None) -> JSONResponse:
+        body = body if isinstance(body, dict) else {}
+        text = str(body.get("text", "")).strip()[:4000]
+        if not text:
+            return JSONResponse({"ok": False, "error": "empty text"}, status_code=400)
+        mode = "queue" if body.get("mode") == "queue" else "replace"
+        sent = await _broadcast({
+            "type": "remote_speak", "text": text, "mode": mode, "source": "api",
+        })
+        return JSONResponse({"ok": True, "sent": sent, "mode": mode, "text": text})
+
+    @app.post("/api/phrase/{label}")
+    async def api_phrase(label: str, body: dict | None = None) -> JSONResponse:
+        body = body if isinstance(body, dict) else {}
+        want = label.strip().lower()
+        phrase = next(
+            (p for p in STATE["config"].get("quick_phrases", [])
+             if str(p.get("label", "")).lower() == want),
+            None,
+        )
+        if phrase is None:
+            return JSONResponse({"ok": False, "error": f"unknown phrase: {label}"}, status_code=404)
+        mode = "queue" if body.get("mode") == "queue" else "replace"
+        sent = await _broadcast({
+            "type": "remote_speak", "text": phrase["text"], "mode": mode,
+            "source": "phrase", "label": phrase["label"],
+        })
+        return JSONResponse({"ok": True, "sent": sent, "label": phrase["label"],
+                             "text": phrase["text"]})
+
+    @app.post("/api/stop")
+    async def api_stop() -> dict:
+        sent = await _broadcast({"type": "remote_stop"})
+        return {"ok": True, "sent": sent}
+
+    @app.get("/api/presets")
+    def get_presets() -> dict:
+        return {"presets": STATE["config"].get("personas", {})}
+
+    def _find_persona(name: str) -> str | None:
+        personas = STATE["config"].get("personas", {})
+        if name in personas:
+            return name
+        low = name.strip().lower()
+        for key in personas:
+            if key.lower() == low:
+                return key
+        return None
+
+    @app.post("/api/presets/{name}")
+    async def save_preset(name: str) -> JSONResponse:
+        clean_name = automation.valid_persona_name(name)
+        if not clean_name:
+            return JSONResponse({"ok": False, "error": "invalid preset name"}, status_code=400)
+        cfg_now = STATE["config"]
+        personas = dict(cfg_now.get("personas", {}))
+        if clean_name not in personas and len(personas) >= automation.MAX_PERSONAS:
+            return JSONResponse({"ok": False, "error": "too many presets"}, status_code=400)
+        personas[clean_name] = {key: cfg_now[key] for key in automation.PERSONA_KEYS}
+        clean = config.save({**cfg_now, "personas": personas})
+        STATE["config"] = clean
+        await _broadcast({"type": "config", "config": clean})
+        return JSONResponse({"ok": True, "name": clean_name, "config": clean})
+
+    @app.post("/api/presets/{name}/apply")
+    async def apply_preset(name: str) -> JSONResponse:
+        key = _find_persona(name)
+        if key is None:
+            return JSONResponse({"ok": False, "error": "unknown preset"}, status_code=404)
+        cfg_now = STATE["config"]
+        clean = config.save({**cfg_now, **cfg_now["personas"][key]})
+        STATE["config"] = clean
+        await _broadcast({"type": "config", "config": clean})
+        return JSONResponse({"ok": True, "name": key, "config": clean})
+
+    @app.delete("/api/presets/{name}")
+    async def delete_preset(name: str) -> JSONResponse:
+        key = _find_persona(name)
+        if key is None:
+            return JSONResponse({"ok": False, "error": "unknown preset"}, status_code=404)
+        cfg_now = STATE["config"]
+        personas = {k: v for k, v in cfg_now.get("personas", {}).items() if k != key}
+        clean = config.save({**cfg_now, "personas": personas})
+        STATE["config"] = clean
+        await _broadcast({"type": "config", "config": clean})
+        return JSONResponse({"ok": True, "name": key, "config": clean})
 
     async def _engine_reload(variant: str) -> None:
         engine = STATE["engine"]
@@ -275,9 +380,28 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                              "stats": engine.stats.snapshot()})
         await _broadcast_overlay({"type": "overlay", "event": "end", "id": job["id"]})
 
-    async def _broadcast(message: dict) -> None:
+    async def _announce_loop() -> None:
+        """Once a second, fire due announcements to connected live consoles."""
+        while True:
+            await asyncio.sleep(1.0)
+            try:
+                due = STATE["scheduler"].due(STATE["config"].get("announcements", []))
+            except Exception:  # noqa: BLE001 - the timer must never die
+                continue
+            if not due or not STATE["clients"]:
+                continue
+            for item in due:
+                await _broadcast({
+                    "type": "remote_speak", "text": item["text"], "mode": "queue",
+                    "source": "announcement", "label": item.get("label", ""),
+                })
+
+    async def _broadcast(message: dict) -> int:
+        sent = 0
         for client in list(STATE["clients"]):
-            await _try_send(client, message)
+            if await _try_send(client, message):
+                sent += 1
+        return sent
 
     async def _broadcast_overlay(message: dict) -> None:
         for client in list(STATE["overlays"]):
@@ -286,11 +410,13 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
             except Exception:  # noqa: BLE001
                 STATE["overlays"].discard(client)
 
-    async def _try_send(ws: WebSocket, message: dict) -> None:
+    async def _try_send(ws: WebSocket, message: dict) -> bool:
         try:
             await ws.send_json(message)
+            return True
         except Exception:  # noqa: BLE001 - a dead client must not kill jobs
             STATE["clients"].discard(ws)
+            return False
 
     # ---------------------------------------------------------------- static --
 

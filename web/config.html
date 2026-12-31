@@ -67,6 +67,7 @@
       <button data-tab="pronunciation">pronunciation</button>
       <button data-tab="appearance">appearance</button>
       <button data-tab="engine">engine</button>
+      <button data-tab="automation">automation</button>
     </nav>
 
     <!-- ---------------------------------------------------------- VOICE -->
@@ -297,6 +298,45 @@
         <button class="btn small danger" id="cfgReset">reset to defaults</button>
       </div>
       <div class="small muted" style="margin-top:10px" id="paths"></div>
+    </section>
+
+    <!-- ------------------------------------------------------ AUTOMATION -->
+    <section class="tabpage panel" id="tab-automation">
+      <div class="row between" style="margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+        <div>
+          <div>persona presets</div>
+          <div class="small muted">save voice, blend, EQ, language and speed as one named preset — switch personas in one click.</div>
+        </div>
+        <div class="row" style="gap:8px;">
+          <input class="field" id="presetName" placeholder="preset name" maxlength="24" style="width:170px;">
+          <button class="btn small" id="presetSave">save current as preset</button>
+        </div>
+      </div>
+      <table class="plain" id="presetTable">
+        <thead><tr><th>preset</th><th>voice · blend · eq · speed</th><th style="width:150px"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <hr class="sep">
+      <div class="row between" style="margin-bottom:8px;">
+        <div>
+          <div>scheduled announcements</div>
+          <div class="small muted">spoken automatically on a timer while a live console is connected — e.g. "follow the stream" every 20 minutes.</div>
+        </div>
+        <button class="btn small" id="annAdd">add announcement</button>
+      </div>
+      <table class="plain" id="annTable">
+        <thead><tr><th style="width:56px">on</th><th style="width:24%">label</th><th>text to speak</th><th style="width:96px">every (min)</th><th style="width:90px"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <hr class="sep">
+      <div class="small muted" style="line-height:1.7">
+        <div>remote control HTTP API (localhost) — trigger from Stream Deck, OBS, or any script:</div>
+        <div><code>POST /api/say</code> {"text": "…", "mode": "replace" | "queue"}</div>
+        <div><code>POST /api/phrase/&lt;label&gt;</code> speaks a quick-phrase by label</div>
+        <div><code>POST /api/stop</code> stops the current line</div>
+      </div>
     </section>
   </div>
 

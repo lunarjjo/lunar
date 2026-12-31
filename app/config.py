@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
-from . import dsp, paths
+from . import automation, dsp, paths
 
 _LOCK = threading.Lock()
 
@@ -55,6 +56,13 @@ DEFAULTS: dict[str, Any] = {
         {"label": "gg", "text": "GGWP, makasih banyak!"},
         {"label": "outro", "text": "Makasih udah mampir, sampai ketemu lagi!"},
     ],
+    # stream automation (v0.3): timed announcements + saved persona presets
+    "announcements": [
+        {"id": "hydrate", "label": "hydrate",
+         "text": "Jangan lupa minum air, guys!",
+         "interval_min": 30, "enabled": False},
+    ],
+    "personas": {},
 }
 
 SUPPORTED_LANGS = {
@@ -104,6 +112,12 @@ def _coerce(key: str, value: Any) -> Any:
     return type(DEFAULTS[key])(min(max(value, lo), hi))
 
 
+def _to_bool(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "on", "yes")
+    return bool(value)
+
+
 def sanitize(patch: dict[str, Any]) -> dict[str, Any]:
     """Return a safe, fully-typed config from a (possibly untrusted) patch."""
     out = dict(DEFAULTS)
@@ -116,7 +130,7 @@ def sanitize(patch: dict[str, Any]) -> dict[str, Any]:
         if key in RANGES:
             out[key] = _coerce(key, value)
         elif isinstance(default, bool):
-            out[key] = bool(value) if not isinstance(value, str) else value.lower() in ("1", "true", "on", "yes")
+            out[key] = _to_bool(value)
         elif isinstance(default, str):
             value = str(value)
             if key in _CHOICES and value not in _CHOICES[key]:
@@ -164,7 +178,81 @@ def sanitize(patch: dict[str, Any]) -> dict[str, Any]:
         out["quick_phrases"] = clean_p
     else:
         out["quick_phrases"] = list(DEFAULTS["quick_phrases"])
+    out["announcements"] = _sanitize_announcements(patch.get("announcements", DEFAULTS["announcements"]))
+    out["personas"] = _sanitize_personas(patch.get("personas", DEFAULTS["personas"]))
     return out
+
+
+def _sanitize_announcements(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return [dict(a) for a in DEFAULTS["announcements"]]
+    clean: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict) or len(clean) >= automation.MAX_ANNOUNCEMENTS:
+            continue
+        label = str(item.get("label", "")).strip()[:24]
+        text = str(item.get("text", "")).strip()[:500]
+        if not label or not text:
+            continue
+        aid = str(item.get("id", "")).strip().lower()
+        if not automation.ANNOUNCEMENT_ID.match(aid) or aid in seen:
+            aid = uuid.uuid4().hex[:8]
+            while aid in seen:
+                aid = uuid.uuid4().hex[:8]
+        seen.add(aid)
+        try:
+            interval = int(float(item.get("interval_min", 15)))
+        except (TypeError, ValueError):
+            interval = 15
+        interval = min(max(interval, automation.MIN_INTERVAL_MIN), automation.MAX_INTERVAL_MIN)
+        clean.append({
+            "id": aid,
+            "label": label,
+            "text": text,
+            "interval_min": interval,
+            "enabled": _to_bool(item.get("enabled", False)),
+        })
+    return clean
+
+
+def _sanitize_persona(values: dict[str, Any]) -> dict[str, Any]:
+    entry: dict[str, Any] = {}
+    for key in automation.PERSONA_KEYS:
+        if key not in values:
+            continue
+        value = values[key]
+        default = DEFAULTS[key]
+        if key in RANGES:
+            entry[key] = _coerce(key, value)
+        elif isinstance(default, bool):
+            entry[key] = _to_bool(value)
+        elif isinstance(default, str):
+            value = str(value)
+            if key in _CHOICES and value not in _CHOICES[key]:
+                continue
+            if key in ("voice", "voice_blend_b") and not _valid_voice_name(value):
+                continue
+            if key == "lang" and value not in SUPPORTED_LANGS:
+                continue
+            entry[key] = value
+    return entry
+
+
+def _sanitize_personas(raw: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return {}
+    clean: dict[str, dict[str, Any]] = {}
+    for name, values in raw.items():
+        if len(clean) >= automation.MAX_PERSONAS:
+            break
+        clean_name = automation.valid_persona_name(str(name))
+        if not clean_name or not isinstance(values, dict):
+            continue
+        entry = _sanitize_persona(values)
+        if entry:
+            clean[clean_name] = entry
+    return clean
 
 
 def _valid_voice_name(name: str) -> bool:

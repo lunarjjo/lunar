@@ -154,6 +154,14 @@ function onMsg(msg) {
     case "stopped":
       pendingBin = null;
       break;
+    case "remote_speak":
+      /* /api/say, /api/phrase/<label>, or a scheduled announcement */
+      speak(msg.text, msg.mode || "replace");
+      pushHistory(msg.text);
+      break;
+    case "remote_stop":
+      stop();
+      break;
     case "error":
       toast(msg.message || "error", true);
       if (msg.code === "model_missing") showModelBar();

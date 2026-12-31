@@ -3,6 +3,27 @@
 All notable changes to lunar are documented here. The format follows
 Keep a Changelog; versions are semantic.
 
+## [0.3.0] — 2026-12-31
+
+### Added
+- **Remote control HTTP API**: `POST /api/say` (`text`, optional `mode`:
+  `replace` | `queue`), `POST /api/phrase/<label>` (speak a quick-phrase by
+  label, case-insensitive) and `POST /api/stop`. Every connected live console
+  receives `remote_speak` / `remote_stop` over WebSocket — trigger lines from
+  Stream Deck, OBS or scripts. Localhost only, like the rest of the server.
+- **Scheduled announcements**: repeatable timed lines (1–1440 minutes) spoken
+  automatically while a live console is connected. Pure scheduler in
+  `app/automation.py` with an injectable clock; the timer arms on first sight
+  and missed slots never burst into a backlog.
+- **Persona presets**: save the current voice, blend, EQ, language, speed and
+  pauses under a name and apply them in one click — `GET /api/presets`,
+  `POST /api/presets/<name>`, `POST /api/presets/<name>/apply`,
+  `DELETE /api/presets/<name>`.
+- **Config console "automation" tab**: preset list with apply/delete, an
+  announcement editor (enable, label, text, interval) and an API cheatsheet.
+- **Tests**: announcement scheduler unit tests, config sanitization tests for
+  both new fields, and REST/WS tests for say/phrase/stop/presets (92 passing).
+
 ## [0.2.0] — 2026-12-31
 
 ### Added

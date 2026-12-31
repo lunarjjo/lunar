@@ -48,6 +48,11 @@ jobs:
           curl -sf http://127.0.0.1:8799/api/eq-presets | grep -q broadcast
           curl -sf http://127.0.0.1:8799/ | grep -q "type… enter speaks"
           curl -sf http://127.0.0.1:8799/config | grep -q pronunciation
+          curl -sf http://127.0.0.1:8799/config | grep -q "scheduled announcements"
+          curl -sf -X POST http://127.0.0.1:8799/api/say -H 'Content-Type: application/json' -d '{"text":"smoke"}' | grep -q '"ok":true'
+          curl -sf -X POST http://127.0.0.1:8799/api/presets/smoke | grep -q '"ok":true'
+          curl -sf -X POST http://127.0.0.1:8799/api/presets/smoke/apply | grep -q '"ok":true'
+          curl -sf -X DELETE http://127.0.0.1:8799/api/presets/smoke | grep -q '"ok":true'
           curl -sf http://127.0.0.1:8799/overlay | grep -q "obs overlay"
           curl -sf http://127.0.0.1:8799/assets/live.js >/dev/null
           curl -sf http://127.0.0.1:8799/assets/overlay.js >/dev/null

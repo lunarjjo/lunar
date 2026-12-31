@@ -184,6 +184,87 @@ class TestSpeechProtocol:
             data = json.loads(ws.receive_text())
             assert data == {"type": "pong", "t": 42}
 
+    def test_remote_say_broadcasts_to_console(self, client):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()  # hello
+            res = client.post("/api/say", json={"text": "Halo dari Stream Deck!", "mode": "queue"})
+            assert res.status_code == 200
+            body = res.json()
+            assert body["ok"] is True and body["sent"] >= 1 and body["mode"] == "queue"
+            data = json.loads(ws.receive_text())
+            assert data == {"type": "remote_speak", "text": "Halo dari Stream Deck!",
+                            "mode": "queue", "source": "api"}
+
+    def test_remote_say_rejects_empty(self, client):
+        res = client.post("/api/say", json={"text": "   "})
+        assert res.status_code == 400 and res.json()["ok"] is False
+
+    def test_remote_phrase_by_label(self, client):
+        client.post("/api/config", json={"quick_phrases": [
+            {"label": "brb", "text": "Sebentar ya!"}, {"label": "gg", "text": "GGWP!"},
+        ]})
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()  # hello
+            res = client.post("/api/phrase/BRB")
+            assert res.status_code == 200
+            assert res.json()["label"] == "brb"
+            data = json.loads(ws.receive_text())
+            assert data["type"] == "remote_speak" and data["text"] == "Sebentar ya!"
+            assert data["source"] == "phrase" and data["mode"] == "replace"
+
+    def test_remote_phrase_unknown_is_404(self, client):
+        res = client.post("/api/phrase/nope")
+        assert res.status_code == 404 and res.json()["ok"] is False
+
+    def test_remote_stop_reaches_console(self, client):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()
+            res = client.post("/api/stop")
+            assert res.json()["ok"] is True and res.json()["sent"] >= 1
+            assert json.loads(ws.receive_text()) == {"type": "remote_stop"}
+
+    def test_preset_save_apply_delete(self, client):
+        client.post("/api/config", json={"voice": "bf_emma", "speed": 1.6,
+                                           "eq_preset": "warm", "voice_blend_enabled": True})
+        saved = client.post("/api/presets/streamer").json()
+        assert saved["ok"] is True and saved["name"] == "streamer"
+        preset = saved["config"]["personas"]["streamer"]
+        assert preset["voice"] == "bf_emma" and preset["speed"] == 1.6
+        assert preset["eq_preset"] == "warm" and preset["voice_blend_enabled"] is True
+        assert "theme" not in preset
+
+        # change the live voice, then apply the preset via WS broadcast
+        client.post("/api/config", json={"voice": "am_adam", "speed": 0.8, "eq_preset": "flat"})
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()  # hello
+            applied = client.post("/api/presets/streamer/apply").json()
+            assert applied["ok"] is True
+            assert applied["config"]["voice"] == "bf_emma"
+            assert applied["config"]["speed"] == 1.6
+            assert applied["config"]["eq_preset"] == "warm"
+            msg = json.loads(ws.receive_text())
+            assert msg["type"] == "config" and msg["config"]["voice"] == "bf_emma"
+
+        assert client.get("/api/presets").json()["presets"]["streamer"]["voice"] == "bf_emma"
+        # case-insensitive apply works too
+        assert client.post("/api/presets/STREAMER/apply").status_code == 200
+
+        deleted = client.delete("/api/presets/streamer").json()
+        assert deleted["ok"] is True and "streamer" not in deleted["config"]["personas"]
+        assert client.post("/api/presets/streamer/apply").status_code == 404
+        assert client.delete("/api/presets/streamer").status_code == 404
+
+    def test_preset_rejects_bad_name(self, client):
+        res = client.post("/api/presets/bad%20name%21")
+        assert res.status_code == 400 and res.json()["ok"] is False
+
+    def test_config_page_has_automation(self, client):
+        html = client.get("/config").text
+        assert "scheduled announcements" in html and "persona presets" in html
+        assert "/api/say" in html
+        js = client.get("/assets/live.js").text
+        assert "remote_speak" in js and "remote_stop" in js
+
     def test_overlay_receives_live_events(self, client):
         with client.websocket_connect("/ws") as overlay_ws:
             overlay_ws.receive_text()  # hello

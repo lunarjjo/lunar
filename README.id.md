@@ -16,8 +16,9 @@ ketik → Enter → kata pertama dalam beberapa ratus milidetik (streaming per k
 - **100% offline** — setelah run pertama, nol panggilan jaringan; bobot model di `models/`
 - **realtime** — ucapan di-stream per kalimat: kata pertama berbunyi saat sisinya masih disintesis
 - **konsol live minimalis** — satu input, Enter bicara, Esc berhenti, readout latency
-- **konsol config kompleks** — 54 suara, kecepatan, jeda, perilaku streaming, kamus pelafalan, varian engine, statistik
-- **siap OBS** — audio keluar lewat browser; tangkap sebagai Desktop Audio
+- **konsol config kompleks** — 54 suara, voice blending, preset EQ, kecepatan, jeda, perilaku streaming, kamus pelafalan, quick-phrase soundboard, varian engine, statistik
+- **kontrol remote & otomasi** — picu ucapan dari Stream Deck, OBS, atau script lewat API HTTP lokal; pengumuman terjadwal; preset persona sekali klik
+- **siap OBS** — audio keluar lewat browser plus Browser Source `/overlay` transparan (waveform + caption live)
 
 ## Mulai cepat
 
@@ -66,8 +67,9 @@ selalu tahu seberapa instan suaramu.
 3. Ingin lunar terpisah dari audio game/musik? Arahkan browser ke virtual
    audio device (mis. PulseAudio sink di Linux, VB-Cable di Windows) lalu
    tangkap device itu.
-4. Opsional: tambahkan tab konsol sebagai **Browser Source** kalau ingin
-   waveform terlihat di stream.
+4. Tambahkan `http://127.0.0.1:8765/overlay` sebagai **Browser Source** OBS
+   (mis. 1920x1080, latar transparan) untuk waveform dan caption live.
+   Kustomisasi via query: `?pos=bottom&align=center&bars=48&accent=8b5cf6&caption=1`.
 
 ## Konsol config
 
@@ -75,9 +77,12 @@ selalu tahu seberapa instan suaramu.
 
 - **voice** — grid 41 suara yang bisa dicari (Inggris US/UK, Spanyol, Prancis,
   Hindi, Italia, Portugis) dengan tombol audisi per suara, bahasa ucapan,
-  kecepatan, jeda kalimat dan klausa
+  kecepatan, jeda kalimat dan klausa, voice blending dua suara, preset EQ
 - **behavior** — Enter vs Ctrl+Enter, streaming kalimat, fast first chunk,
-  panjang chunk, jeda antar-chunk
+  panjang chunk, jeda antar-chunk, overlay captions, URL browser source OBS,
+  dan editor quick-phrase soundboard (`Alt+1..8`)
+- **automation** — preset persona, pengumuman terjadwal, dan contekan API
+  kontrol remote
 - **pronunciation** — kamus live: tulis `gg`, ucapkan `gee gee`; benahi nama,
   jargon, dan kata serapan sekali untuk selamanya
 - **appearance** — gelap/terang, ukuran font, readout latency, riwayat, gain utama
@@ -87,6 +92,39 @@ selalu tahu seberapa instan suaramu.
 
 Perubahan langsung dibroadcast ke semua konsol yang terbuka — ubah kecepatan
 di tengah kalimat, baris berikutnya sudah memakainya.
+
+## Kontrol remote & otomasi
+
+Biarkan tab konsol live tetap terbuka — pemicu remote dikirim ke sana lewat
+WebSocket yang sama, jadi audio tetap berbunyi dari browsermu.
+
+**API pemicu HTTP** (hanya localhost — server terikat `127.0.0.1`):
+
+```bash
+# ucapkan baris sekarang (replace = potong, queue = antre setelah baris ini)
+curl -X POST http://127.0.0.1:8765/api/say \
+  -H 'Content-Type: application/json' \
+  -d '{"text": "Halo guys, selamat datang!", "mode": "replace"}'
+
+# ucapkan quick-phrase berdasarkan label (daftar sama dengan chip soundboard)
+curl -X POST http://127.0.0.1:8765/api/phrase/brb
+
+# hentikan baris yang sedang berbunyi
+curl -X POST http://127.0.0.1:8765/api/stop
+```
+
+Arahkan tombol "website" Stream Deck, script hotkey OBS, atau alias shell ke
+endpoint tersebut.
+
+**Pengumuman terjadwal** — config → automation: isi label, teks, dan interval
+(1–1440 menit). Selama konsol live terhubung, lunar mengucapkannya otomatis.
+Timer dipasang saat diaktifkan dan slot yang terlewat tidak menumpuk — hanya
+satu baris, bukan backlog.
+
+**Preset persona** — config → automation: simpan suara, blend, EQ, bahasa,
+kecepatan, dan jeda saat ini dengan sebuah nama, lalu ganti persona sekali
+klik (`GET /api/presets`, `POST /api/presets/<name>`,
+`POST /api/presets/<name>/apply`, `DELETE /api/presets/<name>`).
 
 ## Bahasa
 
@@ -115,7 +153,7 @@ ganti variannya di tab engine — reload tanpa restart.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest            # 56 test, stub engine (tanpa model)
+.venv/bin/python -m pytest            # suite test mode stub (tanpa model)
 LUNAR_LIVE=1 .venv/bin/python -m pytest   # + suite model asli setelah unduh
 .venv/bin/python tools/e2e_check.py   # start server dulu; cek protokol WS penuh
 .venv/bin/python tools/offline_pack.py    # bangun modelpack rilis
@@ -135,6 +173,4 @@ ONNX Runtime, dengan fonemisasi espeak-ng. Atribusi lengkap di
 ## Roadmap
 
 - Pipeline Mandarin/Jepang untuk paket 54 suara penuh
-- Overlay waveform streaming untuk browser source OBS
-- Voice blending dan preset EQ per suara
 - Echo whisper lokal opsional untuk closed captions
