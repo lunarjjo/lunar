@@ -8,6 +8,7 @@ MODELS_DIR = ROOT / "models"
 VOICES_DIR = ROOT / "voices"
 CONFIG_DIR = ROOT / "config"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+CLIPS_DIR = ROOT / "clips"
 WEB_DIR = ROOT / "web"
 
 MODEL_FILES = {
@@ -25,3 +26,4 @@ def ensure_dirs() -> None:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CLIPS_DIR.mkdir(parents=True, exist_ok=True)

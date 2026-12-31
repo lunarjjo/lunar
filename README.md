@@ -16,7 +16,7 @@ type → Enter → first word in a few hundred ms (sentence-streamed)
 - **realtime** — speech streams per sentence: the first words play while the rest is still synthesizing
 - **minimal live console** — a single input, Enter speaks, Esc stops, latency readout
 - **deep config console** — 41+ voices, voice blending, preset EQ, speed, pauses, streaming behavior, pronunciation dictionary, quick-phrase soundboard, engine variant, stats
-- **remote control & automation** — trigger lines from Stream Deck, OBS or scripts through a tiny local HTTP API, schedule timed announcements, and switch persona presets in one click
+- **remote control & automation** — trigger lines from Stream Deck, OBS or scripts through a tiny local HTTP API, schedule timed announcements, switch persona presets in one click, and replay or download archived clips of every spoken line
 - **OBS-ready** — plays through your browser audio plus a transparent `/overlay` Browser Source with live waveform & captions
 
 ## Quick start
@@ -86,7 +86,9 @@ know how instant you are.
 - **appearance** — dark/light, font size, latency readout, history, master gain
 - **engine** — fp32 vs int8 model, ORT threads, warmup, file status, one-click
   download, session stats (avg synth ms, RTF, first-word p50/p95), config
-  export/import/reset
+export/import/reset
+- **automation** — persona presets, scheduled announcements, clip archive
+  (play / wav / delete), and a remote-control API cheatsheet
 
 Changes broadcast instantly to every open console — tweak speed mid-sentence
 and the next line already uses it.
@@ -123,6 +125,23 @@ get one line, not a backlog.
 language, speed and pauses under a name, then switch personas in one click
 (`GET /api/presets`, `POST /api/presets/<name>`,
 `POST /api/presets/<name>/apply`, `DELETE /api/presets/<name>`).
+
+**Clip archive** — every completed line is saved as a WAV in `clips/`
+(gitignored, newest `max_clips` kept, default 30). Config → automation lists
+them with play / wav / delete. Replaying streams the **exact saved audio**
+back to the live console (no resynthesis) and shows the caption in the OBS
+overlay for the clip duration. Download the WAV to drop a line straight into
+an OBS media source.
+
+```bash
+curl http://127.0.0.1:8765/api/clips              # newest first, with metadata
+curl -OJ http://127.0.0.1:8765/api/clips/<id>.wav  # download the WAV
+curl -X POST http://127.0.0.1:8765/api/clips/<id>/play   # replay exact audio
+curl -X DELETE http://127.0.0.1:8765/api/clips/<id>      # delete one clip
+```
+
+Turn archiving off or change retention in config → automation
+(`save_clips`, `max_clips`).
 
 ## Languages
 

@@ -17,7 +17,7 @@ ketik → Enter → kata pertama dalam beberapa ratus milidetik (streaming per k
 - **realtime** — ucapan di-stream per kalimat: kata pertama berbunyi saat sisinya masih disintesis
 - **konsol live minimalis** — satu input, Enter bicara, Esc berhenti, readout latency
 - **konsol config kompleks** — 54 suara, voice blending, preset EQ, kecepatan, jeda, perilaku streaming, kamus pelafalan, quick-phrase soundboard, varian engine, statistik
-- **kontrol remote & otomasi** — picu ucapan dari Stream Deck, OBS, atau script lewat API HTTP lokal; pengumuman terjadwal; preset persona sekali klik
+- **kontrol remote & otomasi** — picu ucapan dari Stream Deck, OBS, atau script lewat API HTTP lokal; pengumuman terjadwal; preset persona sekali klik; putar ulang atau unduh klip WAV dari setiap baris yang diucapkan
 - **siap OBS** — audio keluar lewat browser plus Browser Source `/overlay` transparan (waveform + caption live)
 
 ## Mulai cepat
@@ -81,8 +81,8 @@ selalu tahu seberapa instan suaramu.
 - **behavior** — Enter vs Ctrl+Enter, streaming kalimat, fast first chunk,
   panjang chunk, jeda antar-chunk, overlay captions, URL browser source OBS,
   dan editor quick-phrase soundboard (`Alt+1..8`)
-- **automation** — preset persona, pengumuman terjadwal, dan contekan API
-  kontrol remote
+- **automation** — preset persona, pengumuman terjadwal, arsip klip
+  (play / wav / delete), dan contekan API kontrol remote
 - **pronunciation** — kamus live: tulis `gg`, ucapkan `gee gee`; benahi nama,
   jargon, dan kata serapan sekali untuk selamanya
 - **appearance** — gelap/terang, ukuran font, readout latency, riwayat, gain utama
@@ -125,6 +125,23 @@ satu baris, bukan backlog.
 kecepatan, dan jeda saat ini dengan sebuah nama, lalu ganti persona sekali
 klik (`GET /api/presets`, `POST /api/presets/<name>`,
 `POST /api/presets/<name>/apply`, `DELETE /api/presets/<name>`).
+
+**Arsip klip** — setiap baris yang selesai diucapkan disimpan sebagai WAV di
+`clips/` (di-gitignore, `max_clips` terbaru disimpan, default 30). Config →
+automation menampilkannya dengan tombol play / wav / delete. Memutar ulang
+mengirim **audio yang tersimpan persis** ke konsol live (tanpa sintesis ulang)
+dan menampilkan caption di overlay OBS selama durasi klip. Unduh WAV-nya untuk
+dimasukkan langsung ke media source OBS.
+
+```bash
+curl http://127.0.0.1:8765/api/clips              # terbaru dulu, dengan metadata
+curl -OJ http://127.0.0.1:8765/api/clips/<id>.wav  # unduh WAV
+curl -X POST http://127.0.0.1:8765/api/clips/<id>/play   # putar ulang audio persis
+curl -X DELETE http://127.0.0.1:8765/api/clips/<id>      # hapus satu klip
+```
+
+Matikan arsip atau ubah retensi di config → automation (`save_clips`,
+`max_clips`).
 
 ## Bahasa
 

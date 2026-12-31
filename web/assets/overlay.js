@@ -87,6 +87,12 @@ function connect() {
       setActive(true);
       clearTimeout(decayTimer);
       decayTimer = setTimeout(() => { targetEnergy = 0.15; }, Math.max(200, msg.duration_ms || 500));
+      if (msg.clip) {
+        /* one-shot clip replay: hide once the known duration has passed */
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => { targetEnergy = 0; setActive(false); },
+          Math.max(300, msg.duration_ms || 800) + 150);
+      }
     } else if (msg.event === "end" || msg.event === "stopped") {
       targetEnergy = 0;
       setActive(false);

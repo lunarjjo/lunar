@@ -3,6 +3,27 @@
 All notable changes to lunar are documented here. The format follows
 Keep a Changelog; versions are semantic.
 
+## [0.4.0] — 2026-12-31
+
+### Added
+- **Clip archive (`app/clips.py`)**: every completed spoken line is saved as a
+  WAV file in `clips/` (gitignored) with a JSON sidecar (text, voice, language,
+  speed, duration, bytes, RMS, timestamp). Newest `max_clips` (1–200, default
+  30) are kept; stopped/interrupted jobs and disabled `save_clips` write
+  nothing.
+- **Clip API**: `GET /api/clips` (newest first), `GET /api/clips/<id>.wav`
+  (download/inline WAV for OBS), `POST /api/clips/<id>/play` (streams the exact
+  saved audio back to every live console — no resynthesis — plus an overlay
+  caption for the clip duration), `DELETE /api/clips/<id>`.
+- **Live console + overlay**: `clip` event plays archived audio immediately
+  (`stopAudio` then the stored WAV); the OBS overlay shows the clip caption and
+  hides after the known duration.
+- **Config console automation tab**: `save spoken lines as clips` switch,
+  `clips to keep` input, and a clip archive table with play / wav / delete
+  buttons that refreshes when a line ends.
+- **Tests**: `test_clips.py` (store layout, traversal safety, pruning, corrupt
+  sidecars) + REST/WS tests for save/disable/prune/replay/delete/stopped jobs.
+
 ## [0.3.0] — 2026-12-31
 
 ### Added

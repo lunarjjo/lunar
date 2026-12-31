@@ -162,6 +162,12 @@ function onMsg(msg) {
     case "remote_stop":
       stop();
       break;
+    case "clip":
+      /* archived clip replay: stop current audio, then play the next binary WAV */
+      stopAudio();
+      pendingBin = msg;
+      pushHistory(msg.text || "");
+      break;
     case "error":
       toast(msg.message || "error", true);
       if (msg.code === "model_missing") showModelBar();

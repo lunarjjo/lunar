@@ -8,6 +8,9 @@ voices/
 # user's live configuration
 config/config.json
 
+# clip archive (private recordings)
+clips/
+
 # build & cache noise
 __pycache__/
 *.pyc

@@ -17,6 +17,7 @@ def client(tmp_path, monkeypatch):
     from app import config as config_mod
     monkeypatch.setattr(config_mod.paths, "CONFIG_FILE", tmp_path / "config.json")
     monkeypatch.setattr(config_mod.paths, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_mod.paths, "CLIPS_DIR", tmp_path / "clips")
     app = create_app(stub=True)
     with TestClient(app) as c:
         yield c
@@ -262,8 +263,10 @@ class TestSpeechProtocol:
         html = client.get("/config").text
         assert "scheduled announcements" in html and "persona presets" in html
         assert "/api/say" in html
+        assert "clip archive" in html and "clipTable" in html
         js = client.get("/assets/live.js").text
         assert "remote_speak" in js and "remote_stop" in js
+        assert 'case "clip"' in js
 
     def test_overlay_receives_live_events(self, client):
         with client.websocket_connect("/ws") as overlay_ws:
@@ -292,3 +295,102 @@ class TestSpeechProtocol:
                 chunk_ev = next(e for e in events if e["event"] == "chunk")
                 assert chunk_ev["text"] == "Halo OBS!"
                 assert 0.0 <= chunk_ev["rms"] <= 1.0
+
+
+def _speak_line(ws, text, jid="job"):
+    """Send a speak job and drain until its end event."""
+    ws.send_text(json.dumps({"type": "speak", "text": text, "id": jid}))
+    while True:
+        msg = ws.receive()
+        if "bytes" in msg and msg["bytes"] is not None:
+            continue
+        data = json.loads(msg["text"])
+        assert data["type"] != "error", data
+        if data["type"] == "end":
+            return
+
+
+class TestClipArchive:
+    def test_speak_saves_clip_and_serves_wav(self, client):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()  # hello
+            _speak_line(ws, "Halo guys, ini klip pertama.", "clip1")
+        clips = client.get("/api/clips").json()["clips"]
+        assert len(clips) == 1
+        clip = clips[0]
+        assert clip["text"] == "Halo guys, ini klip pertama."
+        assert clip["voice"] == "af_heart" and clip["lang"] == "id"
+        assert clip["duration_ms"] > 0 and clip["bytes"] > 44
+        wav = client.get(f"/api/clips/{clip['id']}.wav")
+        assert wav.status_code == 200
+        assert wav.headers["content-type"].startswith("audio/wav")
+        assert wav.content[:4] == b"RIFF"
+        assert len(wav.content) == clip["bytes"]
+
+    def test_save_clips_disabled(self, client):
+        client.post("/api/config", json={"save_clips": False})
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()
+            _speak_line(ws, "Tidak disimpan.", "nosave")
+        assert client.get("/api/clips").json()["clips"] == []
+
+    def test_max_clips_prunes_oldest(self, client):
+        client.post("/api/config", json={"max_clips": 2})
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()
+            for i in range(3):
+                _speak_line(ws, f"Baris nomor {i}.", f"p{i}")
+        clips = client.get("/api/clips").json()["clips"]
+        assert len(clips) == 2
+        assert clips[0]["text"] == "Baris nomor 2."
+
+    def test_replay_clip_streams_saved_audio(self, client):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()
+            _speak_line(ws, "Satu dua tiga.", "c2")
+        clip = client.get("/api/clips").json()["clips"][0]
+        saved = client.get(f"/api/clips/{clip['id']}.wav").content
+
+        with client.websocket_connect("/ws") as ws, client.websocket_connect("/ws") as ov:
+            ws.receive_text()
+            ov.receive_text()
+            ov.send_text(json.dumps({"type": "subscribe", "role": "overlay"}))
+            assert json.loads(ov.receive_text())["type"] == "subscribed"
+            res = client.post(f"/api/clips/{clip['id']}/play")
+            assert res.status_code == 200 and res.json()["ok"] is True
+            assert res.json()["sent"] >= 1
+
+            first = ws.receive()
+            meta = json.loads(first["text"])
+            assert meta["type"] == "clip" and meta["id"] == clip["id"]
+            assert meta["text"] == clip["text"] and meta["first"] is True
+            blob = ws.receive()
+            assert blob["bytes"] == saved
+
+            events = []
+            while len(events) < 2:
+                msg = ov.receive()
+                if "bytes" in msg and msg["bytes"] is not None:
+                    continue
+                data = json.loads(msg["text"])
+                if data.get("type") == "overlay" and data.get("event") in ("begin", "chunk"):
+                    events.append(data)
+            assert events[0]["event"] == "begin" and events[0]["text"] == clip["text"]
+            assert events[1]["event"] == "chunk" and events[1]["clip"] is True
+            assert events[1]["duration_ms"] == clip["duration_ms"]
+
+    def test_unknown_clip_404_and_delete(self, client):
+        assert client.get("/api/clips/deadbeef.wav").status_code == 404
+        assert client.post("/api/clips/deadbeef/play").status_code == 404
+        assert client.delete("/api/clips/deadbeef").status_code == 404
+        assert client.get("/api/clips/../etc/passwd.wav").status_code == 404
+
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_text()
+            _speak_line(ws, "Hapus aku.", "d1")
+        clip = client.get("/api/clips").json()["clips"][0]
+        res = client.delete(f"/api/clips/{clip['id']}").json()
+        assert res["ok"] is True
+        assert client.get("/api/clips").json()["clips"] == []
+        assert client.get(f"/api/clips/{clip['id']}.wav").status_code == 404
+        assert client.delete(f"/api/clips/{clip['id']}").status_code == 404

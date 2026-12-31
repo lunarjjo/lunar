@@ -13,11 +13,12 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any
 
+import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, automation, config, dsp, paths, voice_meta
+from . import __version__, automation, clips, config, dsp, paths, voice_meta
 from .downloader import BackgroundDownloader
 from .engine import LunarEngine
 from .textproc import Overrides
@@ -45,6 +46,7 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
 
     STATE["config"] = config.load()
     STATE["scheduler"] = automation.AnnouncementScheduler()
+    STATE["clips"] = clips.ClipStore(paths.CLIPS_DIR)
     STATE["engine"] = engine or LunarEngine(
         stub=stub if stub is not None else os.environ.get("LUNAR_STUB") == "1"
     )
@@ -176,6 +178,50 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
     async def api_stop() -> dict:
         sent = await _broadcast({"type": "remote_stop"})
         return {"ok": True, "sent": sent}
+
+    # ----------------------------------------------------------- clip archive --
+
+    @app.get("/api/clips")
+    def get_clips() -> dict:
+        return {"clips": STATE["clips"].list()}
+
+    @app.get("/api/clips/{clip_id}.wav")
+    def get_clip_wav(clip_id: str) -> Any:
+        path = STATE["clips"].path(clip_id)
+        if path is None:
+            return JSONResponse({"ok": False, "error": "unknown clip"}, status_code=404)
+        return FileResponse(str(path), media_type="audio/wav",
+                            headers={"Content-Disposition": f'inline; filename="lunar-{clip_id}.wav"'})
+
+    @app.post("/api/clips/{clip_id}/play")
+    async def play_clip(clip_id: str) -> JSONResponse:
+        meta = STATE["clips"].get(clip_id)
+        path = STATE["clips"].path(clip_id)
+        if meta is None or path is None:
+            return JSONResponse({"ok": False, "error": "unknown clip"}, status_code=404)
+        sent = await _broadcast({
+            "type": "clip", "id": clip_id, "text": meta.get("text", ""),
+            "sr": meta.get("sample_rate", 24000), "first": True,
+            "duration_ms": meta.get("duration_ms", 0), "source": "clip",
+        })
+        if sent:
+            await _broadcast_bytes(path.read_bytes())
+        await _broadcast_overlay({
+            "type": "overlay", "event": "begin", "id": "clip-" + clip_id,
+            "text": meta.get("text", ""),
+        })
+        await _broadcast_overlay({
+            "type": "overlay", "event": "chunk", "id": "clip-" + clip_id,
+            "text": meta.get("text", ""), "rms": meta.get("rms", 0.5),
+            "duration_ms": meta.get("duration_ms", 0), "clip": True,
+        })
+        return JSONResponse({"ok": True, "sent": sent, "id": clip_id})
+
+    @app.delete("/api/clips/{clip_id}")
+    async def delete_clip(clip_id: str) -> JSONResponse:
+        if not STATE["clips"].delete(clip_id):
+            return JSONResponse({"ok": False, "error": "unknown clip"}, status_code=404)
+        return JSONResponse({"ok": True, "id": clip_id})
 
     @app.get("/api/presets")
     def get_presets() -> dict:
@@ -359,6 +405,8 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
             "type": "overlay", "event": "begin", "id": job["id"],
             "voice": voice_used, "text": text,
         })
+        pieces: list[np.ndarray] = []
+        last_sr = 24000
         async for chunk in engine.synth_stream(text, cfg, overrides):
             payload = {
                 "type": "chunk", "id": job["id"], "seq": chunk.seq,
@@ -367,6 +415,9 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
             }
             await ws.send_json(payload)
             await ws.send_bytes(wav_bytes(chunk.audio, chunk.sample_rate))
+            if cfg.get("save_clips"):
+                pieces.append(np.asarray(chunk.audio, dtype=np.float32))
+                last_sr = chunk.sample_rate
             await _broadcast_overlay({
                 "type": "overlay",
                 "event": "chunk",
@@ -376,6 +427,19 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
                 "rms": dsp.chunk_rms(chunk.audio),
                 "duration_ms": int(len(chunk.audio) / chunk.sample_rate * 1000),
             })
+        if cfg.get("save_clips") and pieces:
+            full = np.concatenate(pieces)
+            keep = int(cfg.get("max_clips", 30))
+            try:
+                await asyncio.get_running_loop().run_in_executor(
+                    None,
+                    lambda: STATE["clips"].save(
+                        text, full, last_sr,
+                        voice=voice_used, lang=lang_used, speed=speed_used, keep=keep,
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - archive must never break speech
+                print(f"[lunar] clip save failed: {exc}")
         await _try_send(ws, {"type": "end", "id": job["id"],
                              "stats": engine.stats.snapshot()})
         await _broadcast_overlay({"type": "overlay", "event": "end", "id": job["id"]})
@@ -402,6 +466,13 @@ def create_app(stub: bool | None = None, engine: LunarEngine | None = None) -> F
             if await _try_send(client, message):
                 sent += 1
         return sent
+
+    async def _broadcast_bytes(data: bytes) -> None:
+        for client in list(STATE["clients"]):
+            try:
+                await client.send_bytes(data)
+            except Exception:  # noqa: BLE001
+                STATE["clients"].discard(client)
 
     async def _broadcast_overlay(message: dict) -> None:
         for client in list(STATE["overlays"]):

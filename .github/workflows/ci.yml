@@ -49,6 +49,8 @@ jobs:
           curl -sf http://127.0.0.1:8799/ | grep -q "type… enter speaks"
           curl -sf http://127.0.0.1:8799/config | grep -q pronunciation
           curl -sf http://127.0.0.1:8799/config | grep -q "scheduled announcements"
+          curl -sf http://127.0.0.1:8799/config | grep -q "clip archive"
+          curl -sf http://127.0.0.1:8799/api/clips | grep -q '"clips"'
           curl -sf -X POST http://127.0.0.1:8799/api/say -H 'Content-Type: application/json' -d '{"text":"smoke"}' | grep -q '"ok":true'
           curl -sf -X POST http://127.0.0.1:8799/api/presets/smoke | grep -q '"ok":true'
           curl -sf -X POST http://127.0.0.1:8799/api/presets/smoke/apply | grep -q '"ok":true'

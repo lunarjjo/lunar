@@ -293,7 +293,7 @@ function renderAll() {
     const el = $(id), out = $(id + "Out");
     if (el && out) { el.value = cfg[id]; out.textContent = cfg[id]; }
   }
-  for (const id of ["streaming", "first_chunk_fast", "show_latency", "warmup_on_start", "pron_dict_enabled", "voice_blend_enabled", "overlay_captions"]) $(id).checked = cfg[id];
+  for (const id of ["streaming", "first_chunk_fast", "show_latency", "warmup_on_start", "pron_dict_enabled", "voice_blend_enabled", "overlay_captions", "save_clips"]) $(id).checked = cfg[id];
   if ($("voice_blend_b")) {
     $("voice_blend_b").innerHTML = "";
     for (const v of voices) {
@@ -318,11 +318,13 @@ function renderAll() {
     for (const label of $(id).children) label.classList.toggle("on", label.dataset.v === cfg[key]);
   }
   $("ort_threads").value = cfg.ort_threads;
+  $("max_clips").value = cfg.max_clips;
   renderVoices();
   renderPron();
   renderPhrases();
   renderPersonas();
   renderAnnouncements();
+  refreshClips();
 }
 
 function renderPhrases() {
@@ -352,6 +354,73 @@ function renderPhrases() {
     tbody.appendChild(tr);
   });
 }
+
+/* -------------------------------------------------------------------- clips */
+
+let clipsCache = [];
+
+function refreshClips() {
+  fetch("/api/clips").then((r) => r.json())
+    .then((data) => { clipsCache = data.clips || []; renderClips(); })
+    .catch(() => {});
+}
+
+function renderClips() {
+  const tbody = $("clipTable").querySelector("tbody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+  if (!clipsCache.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td colspan="3" class="faint small">no clips yet — speak a line in the live console</td>`;
+    tbody.appendChild(tr);
+    return;
+  }
+  for (const clip of clipsCache) {
+    const tr = document.createElement("tr");
+    const td1 = document.createElement("td");
+    td1.className = "small muted";
+    const stamp = String(clip.created_at || "").replace("T", " ").replace("Z", "");
+    td1.textContent = `${stamp.slice(11, 19) || stamp} · ${((clip.duration_ms || 0) / 1000).toFixed(1)}s`;
+    const td2 = document.createElement("td");
+    td2.textContent = clip.text.length > 120 ? clip.text.slice(0, 117) + "…" : clip.text;
+    const sub = document.createElement("span");
+    sub.className = "small faint";
+    sub.textContent = ` — ${clip.voice || "?"}${clip.lang ? " · " + clip.lang : ""}`;
+    td2.appendChild(sub);
+    const td3 = document.createElement("td");
+    td3.style.textAlign = "right";
+    const play = document.createElement("button");
+    play.className = "btn small"; play.textContent = "play";
+    play.onclick = () => {
+      fetch(`/api/clips/${clip.id}/play`, { method: "POST" })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res.ok) toast("replaying clip"); else toast(res.error || "play failed", true);
+        })
+        .catch(() => toast("play failed", true));
+    };
+    const dl = document.createElement("a");
+    dl.className = "btn small"; dl.textContent = "wav"; dl.style.marginLeft = "6px";
+    dl.href = `/api/clips/${clip.id}.wav`;
+    dl.download = `lunar-${clip.id}.wav`;
+    const del = document.createElement("button");
+    del.className = "btn small danger"; del.textContent = "delete"; del.style.marginLeft = "6px";
+    del.onclick = () => {
+      fetch(`/api/clips/${clip.id}`, { method: "DELETE" })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res.ok) { refreshClips(); toast("clip deleted"); }
+          else toast(res.error || "delete failed", true);
+        })
+        .catch(() => toast("delete failed", true));
+    };
+    td3.append(play, dl, del);
+    tr.append(td1, td2, td3);
+    tbody.appendChild(tr);
+  }
+}
+
+$("clipRefresh").onclick = () => { refreshClips(); toast("clips refreshed"); };
 
 /* ---------------------------------------------------------------- automation */
 
@@ -498,6 +567,7 @@ function connect() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch (e) { return; }
     if (msg.type === "chunk") pendingBin = msg;
+    if (msg.type === "end" || msg.type === "stopped") setTimeout(refreshClips, 400);
     if (msg.type === "hello" || msg.type === "config") { if (msg.config) { cfg = msg.config; renderAll(); } }
   };
   ws.onclose = () => setTimeout(connect, 1000);
@@ -582,6 +652,10 @@ bindSwitch("warmup_on_start", "warmup_on_start");
 bindSwitch("pron_dict_enabled", "pron_dict_enabled");
 bindSwitch("voice_blend_enabled", "voice_blend_enabled");
 bindSwitch("overlay_captions", "overlay_captions");
+bindSwitch("save_clips", "save_clips");
+$("max_clips").addEventListener("change", (ev) => {
+  patch("max_clips", parseInt(ev.target.value || "30", 10) || 30);
+});
 bindRadios("enter_mode", "enter_mode");
 bindRadios("theme", "theme");
 bindRadios("engine_variant", "engine_variant");

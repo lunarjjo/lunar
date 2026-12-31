@@ -302,6 +302,29 @@
 
     <!-- ------------------------------------------------------ AUTOMATION -->
     <section class="tabpage panel" id="tab-automation">
+      <div class="setting">
+        <div><div>save spoken lines as clips</div><div class="desc">store the synthesized WAV of every completed line in the clip archive.</div></div>
+        <div class="control"><label class="switch"><input type="checkbox" id="save_clips"><span class="track"></span></label></div>
+      </div>
+      <div class="setting">
+        <div><div>clips to keep</div><div class="desc">older clips are deleted automatically after this many saves (1–200).</div></div>
+        <div class="control"><input class="field" id="max_clips" type="number" min="1" max="200" style="width:90px; text-align:right"></div>
+      </div>
+
+      <hr class="sep">
+      <div class="row between" style="margin-bottom:8px;">
+        <div>
+          <div>clip archive</div>
+          <div class="small muted">replay the exact saved audio, download the WAV for OBS, or delete it.</div>
+        </div>
+        <button class="btn small" id="clipRefresh">refresh</button>
+      </div>
+      <table class="plain" id="clipTable">
+        <thead><tr><th style="width:24%">saved</th><th>text · voice</th><th style="width:190px"></th></tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <hr class="sep">
       <div class="row between" style="margin-bottom:8px; flex-wrap:wrap; gap:8px;">
         <div>
           <div>persona presets</div>

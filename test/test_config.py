@@ -135,3 +135,11 @@ class TestAutomationConfig:
         many = {f"p{i}": {"voice": "am_adam"} for i in range(30)}
         assert len(config.sanitize({"personas": many})["personas"]) == 20
         assert config.sanitize({"personas": ["not", "dict"]})["personas"] == {}
+
+    def test_clip_config_defaults_and_clamp(self):
+        cfg = config.sanitize({})
+        assert cfg["save_clips"] is True and cfg["max_clips"] == 30
+        assert config.sanitize({"max_clips": 9999})["max_clips"] == 200
+        assert config.sanitize({"max_clips": 0})["max_clips"] == 1
+        assert config.sanitize({"max_clips": "nope"})["max_clips"] == 30
+        assert config.sanitize({"save_clips": "off"})["save_clips"] is False

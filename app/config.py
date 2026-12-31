@@ -63,6 +63,9 @@ DEFAULTS: dict[str, Any] = {
          "interval_min": 30, "enabled": False},
     ],
     "personas": {},
+    # clip archive (v0.4): every spoken line saved as a WAV
+    "save_clips": True,
+    "max_clips": 30,
 }
 
 SUPPORTED_LANGS = {
@@ -89,6 +92,7 @@ RANGES = {
     "history_limit": (0, 200),
     "max_chunk_chars": (40, 400),
     "ort_threads": (0, 16),
+    "max_clips": (1, 200),
 }
 
 _CHOICES = {
